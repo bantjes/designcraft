@@ -652,6 +652,20 @@ impl Document {
         None
     }
 
+    /// The frontmost unlocked closed shape whose outline holds `p` on doc spread `si`, inside
+    /// groups too, filled or not: where the Type tool's click turns a shape into a text frame, as
+    /// InDesign's does with an empty shape (an unfilled one is otherwise hit only at its edge).
+    pub fn hit_closed_outline(&self, si: usize, p: Point) -> Option<ItemId> {
+        let sp = self.spreads.get(si)?;
+        let mut items: Vec<&Arc<Item>> = sp.items.iter().collect();
+        items.sort_by_key(|i| self.layer_rank(i.layer));
+        items
+            .into_iter()
+            .rev()
+            .filter(|it| !it.hidden && !it.locked && self.layer(it.layer).is_none_or(|l| l.visible && !l.locked))
+            .find_map(|it| closed_outline_at(it, p, 0))
+    }
+
     /// Hit test on a parent spread (master page): like [`Self::hit_item`], but also skips locked
     /// items. Items on hidden or locked layers can't be picked there either.
     pub fn hit_parent_item(&self, sr: SpreadRef, p: Point, tol: f64) -> Option<ItemId> {
@@ -1068,6 +1082,21 @@ pub fn item_hit(it: &Item, p: Point, tol: f64) -> bool {
     // Type on a path: the letters stand over the path, so a click on them hits it too.
     let reach = if it.text_frame().is_some_and(|t| t.options.path.is_some()) { PATH_TYPE_REACH } else { 0.0 };
     designcraft_geom::hit::stroke_contains(&bp, it.stroke.weight.max(1.0), tol + reach, inner)
+}
+
+/// The frontmost closed, unlocked shape of `it` (itself, or one inside its groups) whose outline
+/// holds `p`, which is in the space `it` sits in.
+fn closed_outline_at(it: &Item, p: Point, depth: usize) -> Option<ItemId> {
+    let inner = it.xf.inverse() * p;
+    if let Content::Group { items } = &it.content
+        && !it.has_nested_items()
+    {
+        if depth >= MAX_PLACEMENT_DEPTH {
+            return None;
+        }
+        return items.iter().rev().filter(|c| !c.hidden && !c.locked).find_map(|c| closed_outline_at(c, inner, depth + 1));
+    }
+    (it.path.is_closed() && designcraft_geom::hit::fill_contains(&it.path.to_bezpath(), designcraft_geom::FillRule::NonZero, inner)).then_some(it.id)
 }
 
 /// The frontmost descendant of `it` under `p` that `want` accepts, looking inside nested groups;

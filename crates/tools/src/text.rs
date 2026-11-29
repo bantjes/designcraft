@@ -238,9 +238,10 @@ impl TypeTool {
             self.border = Some(b);
             return vec![];
         }
-        // Text frames take the caret (locked ones too, as in InDesign); an empty frame
-        // becomes one, unless it's locked: then the press draws a new text frame over it.
-        if let Some((_, id)) = cx.hit(ev.pos)
+        // Text frames take the caret (locked ones too, as in InDesign); an empty frame or shape
+        // becomes one (inside a group too, and an unfilled one clicked inside), unless it's
+        // locked: then the press draws a new text frame over it.
+        if let Some((_, id)) = cx.hit_for_type(ev.pos)
             && let Some(it) = cx.doc.item(id)
             && !matches!(it.content, designcraft_doc::Content::Graphic(_) | designcraft_doc::Content::Group { .. })
             && (it.is_text_frame() || !it.locked)

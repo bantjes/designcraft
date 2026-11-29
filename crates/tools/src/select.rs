@@ -918,7 +918,7 @@ impl SelectionTool {
         // InDesign Toolbox", 10:10: click outside, then pull a frame's corner).
         if self.direct
             && !ev.mods.shift
-            && let Some((_, hit)) = cx.hit(p)
+            && let Some((_, hit)) = cx.hit_leaf(p)
             && !cx.selection.contains(hit)
             && let Some((id, si, ai, None)) = anchor_at_in(cx, &[hit], p)
         {
@@ -988,7 +988,8 @@ impl SelectionTool {
             self.drag = Drag::Pending { start: p, hit: true, content: false };
             return vec![Action::Exec("layout.overrideParentItems".into(), json!({"page": page, "ids": [id.0]}))];
         }
-        match cx.hit(p) {
+        // Direct Selection picks the object itself inside a group; Selection the whole group.
+        match if self.direct { cx.hit_leaf(p) } else { cx.hit(p) } {
             Some((sr, id)) => {
                 let id = if self.direct { id } else { cx.doc.top_level_of(id).unwrap_or(id) };
                 let mut out = vec![];

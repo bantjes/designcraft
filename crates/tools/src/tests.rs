@@ -2813,3 +2813,69 @@ fn the_eyedropper_with_nothing_selected_loads_then_applies_to_each_click() {
         )]
     );
 }
+
+/// Emma: art pasted as a group (two objects from VectorCraft). Direct Selection picks the line
+/// inside the group on a click, and a click on one of its points selects that point, as InDesign;
+/// it used to stop at the group and find no point.
+#[test]
+fn direct_selection_picks_an_object_and_its_point_inside_a_group() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let gid = ItemId(d.alloc());
+    let (bid, lid2) = (ItemId(d.alloc()), ItemId(d.alloc()));
+    let mut boxed = Item::new(bid, lid, Shape::Path, shapes::rectangle(Rect::new(100.0, 100.0, 400.0, 300.0)));
+    boxed.stroke.weight = 1.0;
+    let mut bp = designcraft_geom::BezPath::new();
+    bp.move_to((150.0, 250.0));
+    bp.line_to((350.0, 150.0));
+    let mut line = Item::new(lid2, lid, Shape::Path, designcraft_geom::path::PathData::from_bezpath(&bp));
+    line.stroke.weight = 1.0;
+    let mut group = Item::new(gid, lid, Shape::Group, shapes::rectangle(Rect::new(100.0, 100.0, 400.0, 300.0)));
+    group.content = designcraft_doc::item::Content::Group { items: vec![std::sync::Arc::new(boxed), std::sync::Arc::new(line)] };
+    d.insert_item(SpreadRef::Doc(0), group, None).unwrap();
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let none = Selection::default();
+    let mut t = create("directSelection");
+    // On the line, between its points: the line, not the group.
+    let on_line = spread_pt(&l, 250.0, 200.0);
+    let out = t.pointer(&ctx(&d, &none, &c, &l), &PointerEvent::new(PointerKind::Down, on_line.x, on_line.y));
+    t.pointer(&ctx(&d, &none, &c, &l), &PointerEvent::new(PointerKind::Up, on_line.x, on_line.y));
+    assert!(out.iter().any(|a| matches!(a, Action::Exec(cmd, p) if cmd == "selection.set" && p["ids"] == serde_json::json!([lid2.0]))), "{out:?}");
+    // On the line's end point: that point.
+    let end = spread_pt(&l, 350.0, 150.0);
+    let out = t.pointer(&ctx(&d, &none, &c, &l), &PointerEvent::new(PointerKind::Down, end.x, end.y));
+    assert!(out.iter().any(|a| matches!(a, Action::Begin(label) if label == "Move Anchor")), "{out:?}");
+    assert!(out.iter().any(|a| matches!(a, Action::Exec(cmd, p) if cmd == "selection.set" && p["ids"] == serde_json::json!([lid2.0]))), "{out:?}");
+    // The Selection tool still picks the whole group.
+    let mut s = create("selection");
+    let out = s.pointer(&ctx(&d, &none, &c, &l), &PointerEvent::new(PointerKind::Down, on_line.x, on_line.y));
+    assert!(out.iter().any(|a| matches!(a, Action::Exec(cmd, p) if cmd == "selection.set" && p["ids"] == serde_json::json!([gid.0]))), "{out:?}");
+}
+
+/// Emma: the Type tool clicked inside an unfilled shape of a group (pasted from VectorCraft)
+/// turns that shape into a text frame, as InDesign's: it used to find only the group, or the
+/// shape's edge, and drew a new frame over it.
+#[test]
+fn the_type_tool_fills_an_unfilled_shape_inside_a_group() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (gid, sid, oid) = (ItemId(d.alloc()), ItemId(d.alloc()), ItemId(d.alloc()));
+    let mut shape = Item::new(sid, lid, Shape::Path, shapes::rectangle(Rect::new(100.0, 100.0, 300.0, 300.0)));
+    shape.stroke.weight = 1.0;
+    let mut other = Item::new(oid, lid, Shape::Path, shapes::rectangle(Rect::new(400.0, 100.0, 450.0, 150.0)));
+    other.stroke.weight = 1.0;
+    let mut group = Item::new(gid, lid, Shape::Group, shapes::rectangle(Rect::new(100.0, 100.0, 450.0, 300.0)));
+    group.content = designcraft_doc::item::Content::Group { items: vec![Arc::new(shape), Arc::new(other)] };
+    d.insert_item(SpreadRef::Doc(0), group, None).unwrap();
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let none = Selection::default();
+    let inside = spread_pt(&l, 200.0, 200.0);
+    assert_eq!(ctx(&d, &none, &c, &l).hit_for_type(inside).map(|(_, i)| i), Some(sid));
+    let mut t = create("type");
+    t.pointer(&ctx(&d, &none, &c, &l), &PointerEvent::new(PointerKind::Down, inside.x, inside.y));
+    let out = t.pointer(&ctx(&d, &none, &c, &l), &PointerEvent::new(PointerKind::Up, inside.x, inside.y));
+    assert!(out.iter().any(|a| matches!(a, Action::Exec(cmd, p) if cmd == "text.placeCaret" && p["frame"] == sid.0)), "{out:?}");
+    // Outside every shape: nothing to fill.
+    let outside = spread_pt(&l, 350.0, 280.0);
+    assert_eq!(ctx(&d, &none, &c, &l).hit_for_type(outside), None);
+}

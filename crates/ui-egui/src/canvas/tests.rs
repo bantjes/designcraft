@@ -3859,12 +3859,18 @@ fn a_turned_view_draws_the_plain_highlight_while_zooming() {
 #[test]
 fn edit_paste_takes_svg_art_before_its_picture() {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/></svg>"#.to_string();
-    let services = crate::Services { clipboard_image: Some(Box::new(move || Some(crate::ClipboardImage::Svg(svg.clone())))), ..Default::default() };
+    let services = crate::Services {
+        clipboard_image: Some(Box::new(move || Some(crate::ClipboardImage::Svg(svg.clone())))),
+        // Text on a curve also puts its words on the clipboard as plain text.
+        clipboard_text: Some(Box::new(|| Some("Sample copy flows here".to_string()))),
+        ..Default::default()
+    };
     let mut app = DesignApp::new(designcraft_engine::Session::new(), services);
     app.native_menu = true;
     app.run("file.new", json!({})).unwrap();
     crate::menus::activate(&mut app, "edit.paste", &Value::Null);
     assert_eq!(pasted_image(&app), None, "no placed picture");
+    assert!(app.session.doc().unwrap().doc.stories.is_empty(), "the art, not a text frame of its words");
     let st = app.session.doc().unwrap();
     let id = *st.selection.items.first().expect("the pasted art is selected");
     assert!(!matches!(st.doc.item(id).unwrap().content, designcraft_doc::Content::Graphic(_)), "paths, not a picture");

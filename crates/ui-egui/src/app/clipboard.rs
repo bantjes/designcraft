@@ -50,6 +50,15 @@ impl DesignApp {
             o.remove("text");
         }
         let text = params.get("text").and_then(Value::as_str);
+        // Marian DesignCraft: art copied in a vector app (VectorCraft) may carry its words as plain
+        // text beside the SVG; the art pastes, not a plain text frame of its words.
+        if !typing
+            && !ours
+            && text.is_some_and(|t| !t.trim().is_empty())
+            && let Some(art @ ClipboardImage::Svg(_)) = self.services.clipboard_image.as_mut().and_then(|f| f())
+        {
+            return Pasted::Image(art);
+        }
         let copied_here =
             text.is_none() && self.session.clipboard.is_some() && self.object_clip_text.is_none() && self.object_clip_change.is_some() && unchanged;
         if !typing

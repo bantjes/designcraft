@@ -263,6 +263,30 @@ impl ToolContext<'_> {
         designcraft_doc::hit_descendant(it, sp, self.tol(4.0), &|c| c.is_text_frame()).map(|f| (sr, f))
     }
 
+    /// The frontmost object under `p` itself, inside any groups it is in: what the Direct
+    /// Selection tool picks, as InDesign's (a click on a line of a group selects that line).
+    pub fn hit_leaf(&self, p: Point) -> Option<(SpreadRef, ItemId)> {
+        let (sr, id) = self.hit(p)?;
+        let it = self.doc.item(id)?;
+        if !matches!(it.content, designcraft_doc::Content::Group { .. }) || it.has_nested_items() {
+            return Some((sr, id));
+        }
+        let (_, sp) = self.layout.spread_at(p)?;
+        let leaf = |c: &designcraft_doc::Item| !matches!(c.content, designcraft_doc::Content::Group { .. }) || c.has_nested_items();
+        designcraft_doc::hit_descendant(it, sp, self.tol(4.0), &leaf).map(|l| (sr, l))
+    }
+
+    /// What the Type tool clicks into: the object under `p` inside any groups, else a closed shape
+    /// whose outline holds `p` though it has no fill (an empty shape becomes a text frame).
+    pub fn hit_for_type(&self, p: Point) -> Option<(SpreadRef, ItemId)> {
+        if let Some(hit) = self.hit_leaf(p) {
+            return Some(hit);
+        }
+        let (sr, sp) = self.layout.spread_at(p)?;
+        let SpreadRef::Doc(si) = sr else { return None };
+        self.doc.hit_closed_outline(si, sp).map(|id| (sr, id))
+    }
+
     /// The parent item showing (not yet overridden) on the document page under `p`:
     /// (absolute page, parent item).
     pub fn hit_parent_on_page(&self, p: Point) -> Option<(usize, ItemId)> {

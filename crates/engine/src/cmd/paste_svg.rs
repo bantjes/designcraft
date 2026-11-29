@@ -440,4 +440,27 @@ mod tests {
         assert_eq!(serde_json::to_value(&s.doc().unwrap().doc).unwrap(), before);
         assert_eq!(s.doc().unwrap().history.undo.len(), undo);
     }
+
+    /// Emma: a shape pasted inside a group takes the Type tool's caret: it becomes a text frame.
+    #[test]
+    fn a_pasted_shape_in_a_group_becomes_a_text_frame() {
+        let mut s = session();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect x="0" y="0" width="200" height="200" fill="none" stroke="black"/><rect x="250" y="0" width="40" height="40" fill="none" stroke="black"/></svg>"#;
+        let r = s.execute("edit.pasteSvg", &json!({"svg": svg})).unwrap();
+        let ids: Vec<u64> = r["ids"].as_array().unwrap().iter().filter_map(|v| v.as_u64()).collect();
+        // The first pasted shape, wherever it ended up (on its own or in a group).
+        let doc = &s.doc().unwrap().doc;
+        let mut shapes = Vec::new();
+        for id in &ids {
+            doc.item(ItemId(*id)).unwrap().walk(&mut |i| {
+                if !matches!(i.content, Content::Group { .. }) {
+                    shapes.push((i.id, i.bounds()));
+                }
+            });
+        }
+        let (big, b) = shapes.into_iter().max_by(|a, b| a.1.area().total_cmp(&b.1.area())).unwrap();
+        let c = b.center();
+        s.execute("text.placeCaret", &json!({"frame": big.0, "point": [c.x, c.y]})).unwrap();
+        assert!(s.doc().unwrap().doc.item(big).unwrap().is_text_frame());
+    }
 }
