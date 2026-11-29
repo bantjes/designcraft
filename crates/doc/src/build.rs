@@ -675,6 +675,51 @@ impl Document {
         Ok(())
     }
 
+    /// Move absolute pages `pages` together, in document order, to where page `to` is: after it
+    /// when they all come before it, else before it (one page ends up at index `to`, as
+    /// [`Self::move_page`]). `to` among them moves nothing. Returns their new indexes.
+    pub fn move_pages(&mut self, pages: &[usize], to: usize) -> Result<Vec<usize>> {
+        let n = self.page_count();
+        let mut chosen: Vec<usize> = pages.to_vec();
+        chosen.sort_unstable();
+        chosen.dedup();
+        if let Some(&bad) = chosen.iter().chain(std::iter::once(&to)).find(|&&i| i >= n) {
+            return Err(DocError::NoPage(bad));
+        }
+        if chosen.is_empty() || chosen.contains(&to) {
+            return Ok(chosen);
+        }
+        // Only the chosen pages move, each as Move Page moves one (so sections and layouts follow
+        // them the same way). `order` follows every page as they move.
+        let mut order: Vec<usize> = (0..n).collect();
+        let at = |order: &[usize], page: usize| order.iter().position(|&o| o == page);
+        let mut step = |order: &mut Vec<usize>, page: usize, target: usize| -> Result<()> {
+            let Some(j) = at(order, page) else { return Ok(()) };
+            self.move_page(j, target)?;
+            let o = order.remove(j);
+            order.insert(target, o);
+            Ok(())
+        };
+        if chosen.iter().all(|&c| c < to) {
+            // All before `to`: after it, the last first, so each lands just after `to`.
+            for &c in chosen.iter().rev() {
+                let t = at(&order, to).unwrap_or(0);
+                step(&mut order, c, t)?;
+            }
+        } else {
+            // Otherwise before it, in their order: those before `to` first, then those after.
+            for &c in chosen.iter().filter(|&&c| c < to) {
+                let t = at(&order, to).unwrap_or(0).saturating_sub(1);
+                step(&mut order, c, t)?;
+            }
+            for &c in chosen.iter().filter(|&&c| c > to) {
+                let t = at(&order, to).unwrap_or(0);
+                step(&mut order, c, t)?;
+            }
+        }
+        Ok(chosen.iter().filter_map(|&c| at(&order, c)).collect())
+    }
+
     /// Move absolute page `abs` (with the objects on it) to the end of spread `to`, which stops
     /// shuffling (Layout › Pages: spreads of up to 10 pages).
     pub fn page_to_spread(&mut self, abs: usize, to: usize) -> Result<()> {

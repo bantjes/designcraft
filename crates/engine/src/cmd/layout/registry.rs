@@ -156,14 +156,32 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("layout.pages.move", "Move Pages…", ["Layout", "Pages"], None, "{from, to}", has_doc, |s, p| {
-            let from = p.get("from").and_then(Value::as_u64).ok_or_else(|| bad("layout.pages.move", "missing from"))? as usize;
-            let to = p.get("to").and_then(Value::as_u64).ok_or_else(|| bad("layout.pages.move", "missing to"))? as usize;
-            s.edit(|d, _| {
-                d.move_page(from, to)?;
-                ok()
-            })
-        }),
+        cmd!(
+            "layout.pages.move",
+            "Move Pages…",
+            ["Layout", "Pages"],
+            None,
+            "{from, to} | {pages: [page indexes], to} — `from` ends up at index `to`; several `pages` move together, in their order, to where `to` is (after it when they come before it, else before it), in one undo step → {pages: their new indexes}",
+            has_doc,
+            |s, p| {
+                const ID: &str = "layout.pages.move";
+                let to = p.get("to").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing to"))? as usize;
+                let pages: Vec<usize> = match (p.get("pages"), p.get("from")) {
+                    (Some(Value::Array(a)), _) => a
+                        .iter()
+                        .map(|v| v.as_u64().map(|n| n as usize))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| bad(ID, "`pages` are page indexes"))?,
+                    (Some(_), _) => return Err(bad(ID, "`pages` is a list of page indexes")),
+                    (None, Some(f)) => vec![f.as_u64().ok_or_else(|| bad(ID, "`from` is a page index"))? as usize],
+                    (None, None) => return Err(bad(ID, "missing from or pages")),
+                };
+                s.edit(|d, _| {
+                    let moved = d.move_pages(&pages, to)?;
+                    Ok(json!({"pages": moved}))
+                })
+            }
+        ),
         cmd!(
             "layout.pages.duplicateSpread",
             "Duplicate Spread",
@@ -1038,5 +1056,47 @@ mod page_index_tests {
             let spec = crate::cmd::command_specs().iter().find(|s| s.id == id).unwrap();
             assert!(spec.params.contains("0-based"), "{id} says its base: {}", spec.params);
         }
+    }
+}
+
+#[cfg(test)]
+mod move_pages_tests {
+    use serde_json::json;
+
+    use crate::Session;
+
+    /// The pages in order, by the label each was made with (its original number).
+    fn order(s: &Session) -> Vec<usize> {
+        let d = &s.doc().unwrap().doc;
+        d.spreads.iter().flat_map(|sp| sp.items.iter().map(|it| it.bounds().x0 as usize / 1000)).collect()
+    }
+
+    /// Emma: several pages chosen in the Pages panel move together, in one undo step.
+    #[test]
+    fn several_pages_move_together_in_one_undo_step() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 6, "facingPages": false})).unwrap();
+        // A frame on each page tells the pages apart: page i holds a frame at x = 1000 * i.
+        for i in 0..6 {
+            let x = 1000.0 * i as f64 + 10.0;
+            s.execute("layout.pages.goTo", &json!({"page": i})).ok();
+            let sp = s.doc().unwrap().doc.page_loc(i).unwrap().0;
+            s.execute("frame.create", &json!({"rect": [x, 10, x + 5.0, 15], "spread": sp})).unwrap();
+        }
+        let before = order(&s);
+        assert_eq!(before, vec![0, 1, 2, 3, 4, 5]);
+        // Pages 1 and 3 dropped on page 4: after it, in their order.
+        let r = s.execute("layout.pages.move", &json!({"pages": [3, 1], "to": 4})).unwrap();
+        assert_eq!(order(&s), vec![0, 2, 4, 1, 3, 5]);
+        assert_eq!(r["pages"], json!([3, 4]));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(order(&s), before, "one undo step");
+        // Pages 4 and 5 dropped on page 1: before it.
+        s.execute("layout.pages.move", &json!({"pages": [4, 5], "to": 1})).unwrap();
+        assert_eq!(order(&s), vec![0, 4, 5, 1, 2, 3]);
+        // The old single-page form still works.
+        s.execute("layout.pages.move", &json!({"from": 0, "to": 5})).unwrap();
+        assert_eq!(order(&s), vec![4, 5, 1, 2, 3, 0]);
+        assert!(s.execute("layout.pages.move", &json!({"pages": [9], "to": 1})).is_err());
     }
 }

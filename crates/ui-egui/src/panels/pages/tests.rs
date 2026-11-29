@@ -581,3 +581,72 @@ fn a_page_dropped_on_create_new_page_is_duplicated_at_the_end() {
     assert_eq!(d.spreads[si].pages[pi].width, 612.0, "a copy of the letterhead");
     let _ = h.get_by_label("Edit page size");
 }
+
+/// A click on a page's thumbnail with `modifiers`.
+fn click_page(h: &mut Harness<'_, DesignApp>, label: &str, modifiers: Modifiers) {
+    let at = h.get_by_label(label).rect().center();
+    // The keys are held for the whole click, as on a keyboard.
+    h.event(Event::ModifiersChanged(modifiers));
+    h.event(Event::PointerMoved(at));
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers });
+    h.run_steps(1);
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers });
+    h.run_steps(1);
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+}
+
+/// Emma: Shift-click chooses a run of pages, Command-click one more or one fewer, and the
+/// panel's Delete deletes them all; dragging one of them moves them all.
+#[test]
+fn shift_and_command_click_choose_pages_to_delete_or_move() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"pages": 6, "facingPages": false})).unwrap();
+    let mut h = sized_harness(app, vec2(280.0, 900.0));
+    click_page(&mut h, "Page 2", Modifiers::NONE);
+    click_page(&mut h, "Page 4", Modifiers::SHIFT);
+    let chosen = |h: &Harness<'_, DesignApp>| h.state().ui.pages_selected.1.clone();
+    assert_eq!(chosen(&h), vec![1, 2, 3], "pages 2 to 4");
+    click_page(&mut h, "Page 3", Modifiers::COMMAND);
+    let mut c = chosen(&h);
+    c.sort_unstable();
+    assert_eq!(c, vec![1, 3], "Command-click takes page 3 away");
+    click_page(&mut h, "Page 6", Modifiers::COMMAND);
+    let mut c = chosen(&h);
+    c.sort_unstable();
+    assert_eq!(c, vec![1, 3, 5], "and adds page 6");
+    h.get_by_label("Delete selected pages").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.doc().unwrap().doc.page_count(), 3, "all three deleted");
+    // A plain click chooses one page again: Delete takes only it.
+    click_page(&mut h, "Page 1", Modifiers::NONE);
+    h.get_by_label("Delete selected pages").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.doc().unwrap().doc.page_count(), 2);
+}
+
+/// Emma: dragging one of several chosen pages moves them all, and they stay chosen.
+#[test]
+fn dragging_one_of_the_chosen_pages_moves_them_all() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"pages": 6, "facingPages": false})).unwrap();
+    let mut h = sized_harness(app, vec2(280.0, 900.0));
+    click_page(&mut h, "Page 2", Modifiers::NONE);
+    click_page(&mut h, "Page 3", Modifiers::SHIFT);
+    // A real drag: pressed on page 2, moved down to page 6, released there.
+    let (from, to) = (h.get_by_label("Page 2").rect().center(), h.get_by_label("Page 6").rect().center());
+    let ids = |h: &Harness<'_, DesignApp>| h.state().session.doc().unwrap().doc.spreads.iter().map(|sp| sp.pages[0].id).collect::<Vec<_>>();
+    let before = ids(&h);
+    h.event(Event::PointerMoved(from));
+    h.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+    for step in 1..=10 {
+        h.event(Event::PointerMoved(from + (to - from) * (step as f32 / 10.0)));
+        h.run_steps(1);
+    }
+    h.event(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(3);
+    let after = ids(&h);
+    assert_eq!(after, [before[0], before[3], before[4], before[5], before[1], before[2]], "pages 2 and 3 after page 6");
+    assert_eq!(h.state().ui.pages_selected.1, vec![4, 5], "pages 2 and 3 now after page 6, still chosen");
+}

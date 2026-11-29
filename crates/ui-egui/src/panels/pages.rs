@@ -536,6 +536,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     };
     // ---- Document spreads.
     let cur = crate::canvas::current_page(app).unwrap_or(0);
+    let chosen = chosen_pages(app, uid, cur, doc.page_count());
     let cur_spread = doc.page_loc(cur).map(|l| l.0);
     let followed_id = egui::Id::unique("pages_panel_followed");
     let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
@@ -571,7 +572,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                     let x0 = row.min.x + center + (p.x as f32 - spine) * scale;
                     let pr = egui::Rect::from_min_size(egui::pos2(x0, top), vec2(p.width as f32 * scale, p.height as f32 * scale));
                     let resp = ui.interact(pr, ui.scope_id().with(("page", abs)), Sense::click_and_drag());
-                    let selected = abs == cur && !editing_parents;
+                    let selected = chosen.contains(&abs) && !editing_parents;
                     // Screen readers hear "Page 3".
                     resp.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("Page {}", app.session.page_label(abs)))
@@ -641,7 +642,14 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                     if let Some(payload) = resp.dnd_release_payload::<PageDrag>() {
                         drop = Some(((*payload).clone(), abs));
                     }
-                    if resp.clicked() || resp.double_clicked() {
+                    // Shift-click chooses the pages from the last one clicked to this one,
+                    // Command-click adds this one or takes it away, as InDesign's; a plain
+                    // click chooses this page alone and goes to it.
+                    let mods = ui.input(|i| i.modifiers);
+                    if resp.clicked() && (mods.shift || mods.command) && !editing_parents {
+                        choose_page(app, uid, &chosen, abs, cur, mods.shift);
+                    } else if resp.clicked() || resp.double_clicked() {
+                        app.ui.pages_selected = (uid, Vec::new(), Some(abs));
                         select_parent(app, None);
                         if editing_parents {
                             let _ = app.run("layout.parents.edit", json!({"on": false}));
@@ -760,7 +768,9 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if icons::button(ui, "trash", 20.0, false, crate::i18n::tr(&app.ui.language, "Delete selected pages")).clicked() {
-                let _ = crate::dialogs::delete_pages(app, vec![cur]);
+                let pages = chosen_pages(app, uid, cur, doc.page_count());
+                app.ui.pages_selected = (0, Vec::new(), None);
+                let _ = crate::dialogs::delete_pages(app, pages);
             }
             // Create new page; a page dropped on it is duplicated at the end of the document.
             let plus = icons::button(ui, "plus", 20.0, dragging, crate::i18n::tr(&app.ui.language, "Create new page"));
@@ -803,7 +813,17 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let (si, _) = doc.page_loc(from)?;
         (alt && doc.spreads.get(si).is_some_and(|s| s.pages.len() == 1)).then_some(si)
     };
+    let chosen = chosen_pages(app, uid, crate::canvas::current_page(app).unwrap_or(0), doc.page_count());
     match drop {
+        // A chosen page dragged: all the chosen pages move together.
+        Some((PageDrag::Page(from), to)) if chosen.len() > 1 && chosen.contains(&from) && copy(from).is_none() => {
+            if let Ok(r) = app.run("layout.pages.move", json!({"pages": chosen, "to": to}))
+                && let Some(moved) = r["pages"].as_array()
+            {
+                let moved: Vec<usize> = moved.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                app.ui.pages_selected = (uid, moved.clone(), moved.first().copied());
+            }
+        }
         Some((PageDrag::Page(from), to)) => {
             if let Some(si) = copy(from) {
                 let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si, "to": to}));
@@ -816,6 +836,46 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         }
         _ => {}
     }
+}
+
+/// The pages chosen in the panel for document `uid` (`n` pages), in order; the current page `cur`
+/// alone when fewer than two are (so the highlight follows the page in view), or they belong to
+/// another document.
+fn chosen_pages(app: &DesignApp, uid: u64, cur: usize, n: usize) -> Vec<usize> {
+    let (doc, pages, _) = &app.ui.pages_selected;
+    let mut out: Vec<usize> = if *doc == uid { pages.iter().copied().filter(|&p| p < n).collect() } else { Vec::new() };
+    out.sort_unstable();
+    out.dedup();
+    if out.len() < 2 {
+        out = vec![cur];
+    }
+    out
+}
+
+/// A Shift-click (`range`) or Command-click on page `abs`: the pages from the one last clicked to
+/// it, or `chosen` with it added or taken away (the last one stays).
+fn choose_page(app: &mut DesignApp, uid: u64, chosen: &[usize], abs: usize, cur: usize, range: bool) {
+    let anchor = match app.ui.pages_selected {
+        (doc, _, Some(a)) if doc == uid => a,
+        _ => cur,
+    };
+    let pages = if range {
+        (anchor.min(abs)..=anchor.max(abs)).collect()
+    } else if chosen.contains(&abs) && chosen.len() > 1 {
+        chosen.iter().copied().filter(|&p| p != abs).collect()
+    } else {
+        let mut p = chosen.to_vec();
+        p.push(abs);
+        p
+    };
+    let anchor = if range { anchor } else { abs };
+    // Down to one page: that page is the current one, as after a plain click.
+    if let [only] = pages[..] {
+        app.ui.pages_selected = (uid, Vec::new(), Some(anchor));
+        crate::canvas::go_to_page(app, only);
+        return;
+    }
+    app.ui.pages_selected = (uid, pages, Some(anchor));
 }
 
 /// The panel menu's page commands, acting on the current page and its spread.
@@ -1138,8 +1198,14 @@ fn page_menu(
         let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si, "atEnd": true}));
         ui.close();
     }
-    if item(ui, "Delete Page") {
-        let _ = crate::dialogs::delete_pages(app, vec![abs]);
+    // On one of several pages chosen in the panel: Delete Pages deletes them all.
+    let uid = app.session.active().map_or(0, |st| st.uid);
+    let chosen = chosen_pages(app, uid, abs, doc.page_count());
+    let several = chosen.len() > 1 && chosen.contains(&abs);
+    if item(ui, if several { "Delete Pages" } else { "Delete Page" }) {
+        let pages = if several { chosen } else { vec![abs] };
+        app.ui.pages_selected = (0, Vec::new(), None);
+        let _ = crate::dialogs::delete_pages(app, pages);
         ui.close();
     }
     if pages_in_spread > 1 && item(ui, "Delete Spread") {
