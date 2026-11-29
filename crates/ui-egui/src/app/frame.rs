@@ -33,6 +33,8 @@ impl DesignApp {
             self.handle_file_dialog_answers();
             self.drain_inbox();
             self.open_os_documents();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.poll_opening(ctx);
             self.poll_link_checks(ctx);
             #[cfg(not(target_arch = "wasm32"))]
             crate::font_watch::platform_tick(self, ctx);

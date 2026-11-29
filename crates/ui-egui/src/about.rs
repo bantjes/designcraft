@@ -98,10 +98,15 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
             ui.label(crate::rtl::widget(ui, egui::RichText::new(crate::APP_NAME).font(semibold(26.0)).color(t.text_strong)));
             crate::rtl::label(
                 ui,
-                egui::RichText::new(format!("{} {}", crate::i18n::tr(&app.ui.language, "Version"), env!("CARGO_PKG_VERSION")))
+                egui::RichText::new(format!("{} {}", crate::i18n::tr(&app.ui.language, "Version"), crate::channel::version()))
                     .size(12.0)
                     .color(t.text_dim),
             );
+            // A nightly build says which commit it was made from; the links below include Report an issue.
+            if let Some(commit) = crate::channel::commit() {
+                let short = commit.get(..12).unwrap_or(commit);
+                crate::rtl::label(ui, egui::RichText::new(format!("nightly-v1 · {short}")).size(11.0).color(t.text_dim));
+            }
             ui.add_space(4.0);
             ui.label(crate::rtl::widget(
                 ui,
