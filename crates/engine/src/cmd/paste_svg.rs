@@ -106,6 +106,42 @@ fn bezpath(segments: &[Segment]) -> BezPath {
     bp
 }
 
+/// The id prefix [`marked`] gives an element VectorCraft marks `data-vc-kind="kind"`.
+const VC_ID: &str = "designcraft-vc-";
+
+/// VectorCraft's clipboard SVG marks its layer wrapper (`data-vc-kind="layer"`), real groups
+/// (`"group"`) and type (`"text"`). The SVG reader keeps an element's id but not other
+/// attributes, so each marked element without an id gets one naming its kind
+/// (`designcraft-vc-layer-1`), for [`convert`] to unwrap the layer. Other SVG is unchanged.
+fn marked(svg: &str) -> std::borrow::Cow<'_, str> {
+    const MARK: &str = "data-vc-kind=\"";
+    if !svg.contains(MARK) {
+        return std::borrow::Cow::Borrowed(svg);
+    }
+    let mut out = String::with_capacity(svg.len() + 256);
+    let mut rest = svg;
+    let mut n = 0usize;
+    while let Some(at) = rest.find(MARK) {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let Some(end) = after[MARK.len()..].find('"') else { break };
+        let kind = &after[MARK.len()..MARK.len() + end];
+        let attr = &after[..MARK.len() + end + 1];
+        out.push_str(attr);
+        // The element's own tag: from its `<` to the `>` after the mark.
+        let tag_start = out.rfind('<').unwrap_or(0);
+        let tag_end = after.find('>').unwrap_or(after.len());
+        let has_id = out[tag_start..].contains(" id=") || after[..tag_end].contains(" id=");
+        if !has_id && kind.chars().all(|c| c.is_ascii_alphanumeric()) {
+            n += 1;
+            out.push_str(&format!(" id=\"{VC_ID}{kind}-{n}\""));
+        }
+        rest = &after[MARK.len() + end + 1..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 fn convert(nodes: &[SvgNode], notes: &mut Notes, out: &mut Vec<Art>) {
     for node in nodes {
         match node {
@@ -141,6 +177,16 @@ fn convert(nodes: &[SvgNode], notes: &mut Notes, out: &mut Vec<Art>) {
                     notes.mixed_opacity += 1;
                 }
                 out.push(Art::Path { path: bezpath(&path.segments), fill, stroke, opacity: 1.0 });
+            }
+            // VectorCraft's layer wrapper: its objects paste as they were in VectorCraft, each on
+            // its own (its real groups stay groups).
+            SvgNode::Group { children, opacity, id, .. } if id.starts_with(&format!("{VC_ID}layer-")) => {
+                let mut items = Vec::new();
+                convert(children, notes, &mut items);
+                for mut a in items {
+                    a.fade(*opacity);
+                    out.push(a);
+                }
             }
             SvgNode::Group { children, opacity, .. } => {
                 let mut items = Vec::new();
@@ -279,6 +325,7 @@ fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
     if !is_svg_markup(svg) {
         return Err(bad(ID, "the clipboard doesn't hold SVG markup"));
     }
+    let svg = marked(svg);
     let tree = designcraft_images::svg_tree(svg.as_bytes()).ok_or_else(|| bad(ID, "the SVG on the clipboard can't be read"))?;
     let scene = SvgDocument::from_tree(&tree, MAX_DEPTH);
     let mut notes = Notes { images: scene.images, too_deep: scene.too_deep, ..Default::default() };
@@ -462,5 +509,27 @@ mod tests {
         let c = b.center();
         s.execute("text.placeCaret", &json!({"frame": big.0, "point": [c.x, c.y]})).unwrap();
         assert!(s.doc().unwrap().doc.item(big).unwrap().is_text_frame());
+    }
+
+    /// VectorCraft marks its layer wrapper: two ungrouped objects paste as two objects, a real
+    /// group stays one group, and outlined type stays one object.
+    #[test]
+    fn vectorcraft_layer_is_unwrapped_and_its_groups_kept() {
+        let wrap = |inner: &str| {
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><title>x</title><g data-vc-kind="layer">{inner}</g></svg>"#)
+        };
+        let two = r#"<path d="M0 0 L100 0 L100 100 Z" fill="none" stroke="black"/><path d="M150 0 L250 100" fill="none" stroke="black"/>"#;
+        let count = |svg: &str| {
+            let mut s = session();
+            s.execute("edit.pasteSvg", &json!({"svg": svg})).unwrap()["ids"].as_array().unwrap().len()
+        };
+        assert_eq!(count(&wrap(two)), 2, "two objects, not one group");
+        assert_eq!(count(&wrap(&format!(r#"<g data-vc-kind="group">{two}</g>"#))), 1, "a real group stays one group");
+        assert_eq!(count(&wrap(&format!(r#"<g data-vc-kind="text" aria-label="ab">{two}</g>"#))), 1, "outlined type stays one object");
+        // Unmarked SVG (Illustrator, Figma): an outer group of several stays a group, as before.
+        assert_eq!(count(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><g>{two}</g></svg>"#)), 1);
+        // A marked element that already has an id keeps it; a mark is never invented a second id.
+        assert!(!marked(r#"<g id="a" data-vc-kind="group">"#).contains("designcraft-vc"));
+        assert!(!marked(r#"<g data-vc-kind="group" id="a">"#).contains("designcraft-vc"));
     }
 }
