@@ -18,6 +18,9 @@ pub enum ClipboardImage {
     Pixels { width: u32, height: u32, rgba: Vec<u8> },
     /// An image file copied in a file manager: its name and contents.
     File { name: String, bytes: Vec<u8> },
+    /// Marian DesignCraft: vector art another app (VectorCraft, Illustrator) put on the clipboard
+    /// as SVG, pasted as editable paths instead of its picture.
+    Svg(String),
 }
 
 impl ClipboardImage {
@@ -37,6 +40,11 @@ impl ClipboardImage {
 /// The system clipboard's image, for Paste chosen from a menu. It returns within a short bound
 /// even when the application that owns the clipboard is slow to answer (`None` then).
 pub type ClipboardImageFn = Box<dyn FnMut() -> Option<ClipboardImage>>;
+
+/// Marian DesignCraft: puts copied objects on the system clipboard as PDF vector art for other
+/// apps, replacing what was there. Returns the clipboard's change count after the write, `None`
+/// when it took nothing.
+pub type ClipboardArtFn = Box<dyn FnMut(&[u8]) -> Option<i64>>;
 
 /// A number the system raises with every copy to the clipboard (the macOS pasteboard's change
 /// count), read without waiting for the clipboard's owner.
@@ -78,6 +86,8 @@ pub struct Services {
     /// one that was there before it. Needed where Copy leaves the system clipboard alone (a
     /// native menu bar); `None` elsewhere.
     pub clipboard_change: Option<ClipboardChangeFn>,
+    /// Marian DesignCraft: copied objects as PDF on the system clipboard, for other apps.
+    pub clipboard_art: Option<ClipboardArtFn>,
     /// Keeps the undecorated window borderless, so the content and the pointer stay aligned
     /// (Windows custom title bar, #1295). `None` when the window is decorated or the platform
     /// needs no fixing.

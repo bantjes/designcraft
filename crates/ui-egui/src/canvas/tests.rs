@@ -3853,3 +3853,52 @@ fn a_turned_view_draws_the_plain_highlight_while_zooming() {
         assert!(!rendered(&h), "zoom ×{zoom}: nothing rendered for it");
     }
 }
+
+/// Marian DesignCraft: VectorCraft puts its art on the clipboard as SVG beside a picture. Paste
+/// takes the SVG, as editable paths, not the picture.
+#[test]
+fn edit_paste_takes_svg_art_before_its_picture() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/></svg>"#.to_string();
+    let services = crate::Services { clipboard_image: Some(Box::new(move || Some(crate::ClipboardImage::Svg(svg.clone())))), ..Default::default() };
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), services);
+    app.native_menu = true;
+    app.run("file.new", json!({})).unwrap();
+    crate::menus::activate(&mut app, "edit.paste", &Value::Null);
+    assert_eq!(pasted_image(&app), None, "no placed picture");
+    let st = app.session.doc().unwrap();
+    let id = *st.selection.items.first().expect("the pasted art is selected");
+    assert!(!matches!(st.doc.item(id).unwrap().content, designcraft_doc::Content::Graphic(_)), "paths, not a picture");
+    // A picture egui read with the paste keys gives way to the SVG beside it too.
+    let before = app.session.doc().unwrap().doc.spreads[0].items.len();
+    let _ = app.paste_clipboard_image(crate::ClipboardImage::Pixels { width: 2, height: 2, rgba: vec![0; 16] });
+    assert_eq!(app.session.doc().unwrap().doc.spreads[0].items.len(), before + 1);
+    assert_eq!(pasted_image(&app), None, "the SVG again, not the picture");
+}
+
+/// Marian DesignCraft: copied objects go to the system clipboard as PDF for other apps, and
+/// Paste here still pastes the objects themselves (not that PDF's picture).
+#[test]
+fn object_copy_puts_pdf_art_on_the_clipboard_and_pastes_its_own_objects() {
+    let written = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
+    let w = written.clone();
+    let services = crate::Services {
+        clipboard_art: Some(Box::new(move |pdf: &[u8]| {
+            *w.borrow_mut() = pdf.to_vec();
+            Some(7)
+        })),
+        clipboard_change: Some(Box::new(|| Some(7))),
+        clipboard_image: Some(Box::new(|| Some(crate::ClipboardImage::Pixels { width: 2, height: 2, rgba: vec![0; 16] }))),
+        ..Default::default()
+    };
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), services);
+    app.native_menu = true;
+    app.run("file.new", json!({})).unwrap();
+    let id = app.run("frame.create", json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
+    app.run("selection.set", json!({"ids": [id]})).unwrap();
+    crate::menus::activate(&mut app, "edit.copy", &Value::Null);
+    assert!(written.borrow().starts_with(b"%PDF"), "the copy went out as PDF");
+    let before = app.session.doc().unwrap().doc.spreads[0].items.len();
+    crate::menus::activate(&mut app, "edit.paste", &Value::Null);
+    assert_eq!(app.session.doc().unwrap().doc.spreads[0].items.len(), before + 1);
+    assert_eq!(pasted_image(&app), None, "the frame itself, not a picture of it");
+}

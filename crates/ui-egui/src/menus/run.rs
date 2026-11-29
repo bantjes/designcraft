@@ -712,6 +712,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                     f[format!("adv.{k}")] = json!(format!("{}", doc["advancedType"][k].as_f64().unwrap_or(0.0)));
                 }
                 f["verticalUnits"] = doc["verticalUnits"].clone();
+                f["textUnits"] = doc["textUnits"].clone();
                 let words = app.session.execute("spelling.words", &json!({})).unwrap_or_default();
                 f["userWords"] =
                     json!(words.as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")).unwrap_or_default());
@@ -742,6 +743,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 f["defaults"] = json!(true);
                 f["horizontalUnits"] = json!(du.horizontal_units);
                 f["verticalUnits"] = json!(du.vertical_units);
+                f["textUnits"] = json!(du.text_units);
                 f["rulerOrigin"] = json!(du.ruler_origin);
                 f["keyboardIncrement"] = json!(designcraft_geom::format_measure(du.keyboard_increment, designcraft_geom::Unit::Points));
                 f["kerningIncrement"] = json!(format!("{}", du.kerning_increment));
@@ -1053,6 +1055,12 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
             let space = if id == "app.insertEmSpace" { "\u{2003}" } else { "\u{2002}" };
             app.run("text.insert", json!({"text": space, "raw": true}))
+        }
+        "app.insertIndentToHere" => {
+            if !menu_enabled(app, id) {
+                return Some(Err("place the insertion point in text to insert Indent to Here".into()));
+            }
+            app.run("text.insert", json!({"text": designcraft_doc::story::INDENT_HERE.to_string(), "raw": true}))
         }
         // `panel_docking::command` takes the dock panels (and the Window › Styles group) first.
         "window.panel" => {

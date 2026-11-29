@@ -159,7 +159,21 @@ enum Row {
         family: String,
         style: String,
     },
+    /// Marian DesignCraft: the Noto families (the system's fonts for other scripts) folded into one
+    /// row; `count` families, listed under it while `open`.
+    Folder {
+        count: usize,
+        open: bool,
+    },
     Separator,
+}
+
+/// The key of the Noto folder's open state among [`MenuState::expanded`] (no family is named so).
+const NOTO_FOLDER: &str = "\u{1}Noto";
+
+/// A family of the Noto folder: "Noto Sans Armenian", "Noto Serif Tamil", "Noto Nastaliq Urdu".
+fn in_noto_folder(family: &str) -> bool {
+    family.starts_with("Noto ")
 }
 
 /// A five-pointed star (filled, or outlined).
@@ -498,12 +512,27 @@ pub fn font_menu_header<'a>(app: &'a mut DesignApp, ui: &mut Ui, menu: &'a [Fami
         }
     }
     let mut group = None;
+    // Marian DesignCraft: in the plain list the Noto families sit in one folder row, where the
+    // first of them would be; a search or a filter lists them as any other family.
+    let fold = q.is_empty() && !filtered && !st.only_favs;
+    let noto_count = if fold { families.iter().filter(|f| in_noto_folder(&f.family)).count() } else { 0 };
+    let noto_open = st.expanded.contains(NOTO_FOLDER);
+    let mut folder_shown = false;
     for f in families {
         // A separator between the Western fonts and each CJK language's.
         if group.is_some_and(|g| g != f.group) && st.similar.is_none() {
             rows.push(Row::Separator);
         }
         group = Some(f.group);
+        if noto_count > 1 && in_noto_folder(&f.family) {
+            if !folder_shown {
+                rows.push(Row::Folder { count: noto_count, open: noto_open });
+                folder_shown = true;
+            }
+            if !noto_open {
+                continue;
+            }
+        }
         rows.push(Row::Family { info: f.clone(), recent: false });
         if st.expanded.contains(&f.family) {
             for s in meta(ui, &fonts, scope, &f.family).styles {
@@ -530,6 +559,13 @@ pub fn font_menu_header<'a>(app: &'a mut DesignApp, ui: &mut Ui, menu: &'a [Fami
         pick = match row {
             Row::Family { info, .. } => Some(FontPick { family: info.family.clone(), style: None }),
             Row::Style { family, style } => Some(FontPick { family: family.clone(), style: Some(style.clone()) }),
+            Row::Folder { .. } => {
+                // Return on the folder opens or closes it.
+                if !st.expanded.remove(NOTO_FOLDER) {
+                    st.expanded.insert(NOTO_FOLDER.to_string());
+                }
+                None
+            }
             Row::Separator => None,
         };
     }
@@ -562,6 +598,41 @@ fn star_and_arrow(
         arrow_hit = ar.clicked();
     }
     (sr.clicked(), arrow_hit)
+}
+
+/// The Noto folder's row: its arrow and "Noto (n)". `(count, open)`; `(row_h, highlighted,
+/// scroll)`: the row's height, whether the keyboard is on it, and whether to scroll to it.
+/// Returns whether it was clicked.
+fn folder_row(ui: &mut Ui, (count, open): (usize, bool), (row_h, highlighted, scroll): (f32, bool, bool), t: &Tokens, tip: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h.min(30.0)), Sense::click());
+    let label = format!("Noto ({count})");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let resp = resp.on_hover_text(tip);
+    if scroll {
+        ui.scroll_to_rect(r, None);
+    }
+    if highlighted || resp.contains_pointer() {
+        ui.painter().rect_filled(r, 0.0, t.hover);
+    }
+    let p = ui.painter_at(r);
+    let arrow = Rect::from_center_size(pos2(r.min.x + 28.0, r.center().y), vec2(16.0, 16.0));
+    crate::icons::paint(&p, arrow.shrink(2.0), if open { "chevron-down" } else { "chevron-right" }, t.icon);
+    p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, &label, FontId::proportional(12.5), t.text);
+    resp.clicked()
+}
+
+/// What a row's arrow (`expand`: open or close a family, or the Noto folder) and its ≈ button
+/// (`similar`: show or stop showing fonts like it) do to the menu's state.
+fn apply_row_clicks(st: &mut MenuState, expand: Option<String>, similar: Option<String>) {
+    if let Some(f) = expand
+        && !st.expanded.remove(&f)
+    {
+        st.expanded.insert(f);
+    }
+    if let Some(f) = similar {
+        st.similar = if st.similar.as_deref() == Some(f.as_str()) { None } else { Some(f) };
+        st.query.clear();
+    }
 }
 
 /// Removes `f` from the favourites if it is one, else adds it.
@@ -603,6 +674,19 @@ pub fn font_menu_list(ui: &mut Ui, m: FontMenu<'_>) -> Option<FontPick> {
         let (family, style, recent) = match row {
             Row::Separator => {
                 ui.separator();
+                continue;
+            }
+            Row::Folder { count, open } => {
+                let highlighted = highlighted_row == Some(i);
+                if folder_row(
+                    ui,
+                    (*count, *open),
+                    (row_h, highlighted, highlighted && (down || up)),
+                    &t,
+                    tr("The system's Noto fonts for other scripts. Searching finds them too."),
+                ) {
+                    toggle_expand = Some(NOTO_FOLDER.to_string());
+                }
                 continue;
             }
             Row::Family { info, recent } => (info, None, *recent),
@@ -686,19 +770,11 @@ pub fn font_menu_list(ui: &mut Ui, m: FontMenu<'_>) -> Option<FontPick> {
             pick = Some(FontPick { family: f.clone(), style: style.map(str::to_string) });
         }
     }
-    if let Some(f) = toggle_expand
-        && !st.expanded.remove(&f)
-    {
-        st.expanded.insert(f);
-    }
     if let Some(f) = toggle_fav {
         toggle_favorite(&mut favs, f);
         favs_changed = true;
     }
-    if let Some(f) = similar {
-        st.similar = if st.similar.as_deref() == Some(f.as_str()) { None } else { Some(f) };
-        st.query.clear();
-    }
+    apply_row_clicks(&mut st, toggle_expand, similar);
     ui.data_mut(|d| d.insert_temp(state_id, st));
     if favs_changed {
         let _ = app.run("prefs.set", json!({ "favoriteFonts": favs }));

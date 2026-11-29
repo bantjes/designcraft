@@ -139,6 +139,9 @@ pub(super) fn selection_attrs(s: &mut Session, p: &Value) -> Result<Value> {
         stories.push(sid);
     }
     out["storyOptions"] = story_options_of(&st.doc, &stories);
+    // The character attributes that differ across the selected text, so a field shows blank
+    // (as InDesign's) instead of the first character's value.
+    out["charsMixed"] = json!(mixed_char_attrs(&st.doc, &targets));
     if bool_or(p, "mixed", false) {
         out["paraMixed"] = json!(mixed_para_attrs(&st.doc, &targets));
     }
@@ -156,6 +159,37 @@ fn story_options_of(doc: &designcraft_doc::Document, stories: &[StoryId]) -> Val
         size = size.filter(|v| *v == om.size);
     }
     json!({"opticalMargin": on, "opticalMarginSize": size})
+}
+
+/// At most this many runs are compared, so a selection of a whole book stays quick.
+const MIXED_RUNS: usize = 20_000;
+
+/// The character attributes whose resolved values differ across the selected text of `targets`
+/// (an insertion point has one format, so nothing differs).
+fn mixed_char_attrs(doc: &designcraft_doc::Document, targets: &[Target]) -> Vec<String> {
+    let mut first: Option<serde_json::Map<String, Value>> = None;
+    let mut mixed = std::collections::BTreeSet::new();
+    let mut seen = 0usize;
+    for t in targets.iter().filter(|t| !t.range.is_empty()) {
+        let Some(story) = doc.text_story(t.story, t.cell) else { continue };
+        for (run, cf) in story.runs() {
+            if run.end <= t.range.start || run.start >= t.range.end || run.is_empty() {
+                continue;
+            }
+            seen += 1;
+            if seen > MIXED_RUNS {
+                return mixed.into_iter().collect();
+            }
+            let Some(pf) = story.paras.get(story.para_at(run.start.max(t.range.start))) else { continue };
+            let (_, base) = doc.styles.resolve_para(pf);
+            let Ok(Value::Object(v)) = serde_json::to_value(doc.styles.resolve_char(&base, cf)) else { continue };
+            match &first {
+                None => first = Some(v),
+                Some(f) => mixed.extend(v.into_iter().filter(|(k, x)| f.get(k) != Some(x)).map(|(k, _)| k)),
+            }
+        }
+    }
+    mixed.into_iter().collect()
 }
 
 /// The paragraph attributes whose resolved values differ across the paragraphs of `targets`.
@@ -180,6 +214,23 @@ fn mixed_para_attrs(doc: &designcraft_doc::Document, targets: &[Target]) -> Vec<
 #[cfg(test)]
 mod story_options_tests {
     use super::*;
+
+    /// Text in two sizes reports size as mixed, so the fields can show blank; one size doesn't.
+    #[test]
+    fn selected_text_in_two_sizes_reports_size_as_mixed() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [0, 0, 300, 200], "content": "text", "text": "Small Large"})).unwrap();
+        let story = r["story"].as_u64().unwrap();
+        s.execute("text.select", &json!({"story": story, "anchor": 6, "focus": 11})).unwrap();
+        s.execute("type.char", &json!({"attrs": {"size": 30}})).unwrap();
+        s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": 11})).unwrap();
+        let mixed = s.execute("type.selectionAttrs", &json!({})).unwrap()["charsMixed"].clone();
+        assert!(mixed.as_array().unwrap().iter().any(|k| k == "size"), "{mixed}");
+        s.execute("text.select", &json!({"story": story, "anchor": 6, "focus": 11})).unwrap();
+        let mixed = s.execute("type.selectionAttrs", &json!({})).unwrap()["charsMixed"].clone();
+        assert!(!mixed.as_array().unwrap().iter().any(|k| k == "size"), "{mixed}");
+    }
 
     #[test]
     fn malformed_explicit_story_targets_do_not_change_the_selection() {

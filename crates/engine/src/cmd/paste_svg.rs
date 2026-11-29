@@ -286,7 +286,7 @@ fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
     convert(&scene.nodes, &mut notes, &mut art);
     let b = bounds(&art).ok_or_else(|| bad(ID, "the SVG on the clipboard has no paths to paste"))?;
     let sr = spread_param(p, ID)?;
-    let layer = s.doc()?.active_layer;
+    let layer = super::edit::paste_layer(s, ID)?;
     let at = match super::point_param(p, "at") {
         Some(at) => at,
         None => {

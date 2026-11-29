@@ -303,7 +303,26 @@ pub fn font_scope(app: &DesignApp) -> u32 {
 
 pub fn text_attrs(app: &mut DesignApp) -> Option<Value> {
     let v = app.session.execute("type.selectionAttrs", &json!({})).ok()?;
-    if v.is_null() { None } else { Some(serde_json::to_value(v).ok()?) }
+    if v.is_null() { None } else { Some(blank_mixed(serde_json::to_value(v).ok()?)) }
+}
+
+/// The number fields that show blank when the selected text has more than one value, as
+/// InDesign's do, instead of the first character's.
+const MIXED_BLANK: [&str; 6] = ["size", "tracking", "kerning", "baselineShift", "horizontalScale", "verticalScale"];
+
+/// `attrs` with the mixed number attributes (`charsMixed`) of its characters blanked. Mixed
+/// leading stays a points leading with no value, so it shows blank rather than as auto.
+fn blank_mixed(mut attrs: Value) -> Value {
+    let mixed: Vec<String> =
+        attrs["charsMixed"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default();
+    let Some(chars) = attrs.get_mut("chars").and_then(Value::as_object_mut) else { return attrs };
+    for key in mixed.iter().filter(|k| MIXED_BLANK.contains(&k.as_str())) {
+        chars.insert(key.clone(), Value::Null);
+    }
+    if mixed.iter().any(|k| k == "leading") {
+        chars.insert("leading".into(), json!({"kind": "points", "value": null}));
+    }
+    attrs
 }
 
 /// Count the preflight errors last found for the active document: `None` until its first check
@@ -702,5 +721,21 @@ mod content_selection_tests {
         app.run("transform.set", json!({"width": 401})).unwrap();
         let after = super::sel_info(&app).unwrap().page_rect;
         assert!((after.width() - 401.0).abs() < 1e-6, "{after:?}");
+    }
+}
+
+#[cfg(test)]
+mod mixed_tests {
+    use serde_json::json;
+
+    /// Two sizes and two leadings selected: both fields blank, not auto or the first character's.
+    #[test]
+    fn mixed_size_and_leading_show_blank() {
+        let attrs = json!({"chars": {"size": 11.0, "leading": {"kind": "points", "value": 14.0}, "tracking": 0}, "charsMixed": ["size", "leading"]});
+        let c = super::blank_mixed(attrs)["chars"].clone();
+        assert!(c["size"].is_null());
+        assert_eq!(c["leading"]["kind"], "points", "mixed leading is not shown as auto");
+        assert!(c["leading"]["value"].is_null());
+        assert_eq!(c["tracking"], 0, "what isn't mixed keeps its value");
     }
 }

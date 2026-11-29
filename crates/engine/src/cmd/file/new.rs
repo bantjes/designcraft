@@ -61,9 +61,10 @@ pub(super) fn file_new(s: &mut Session, p: &Value) -> Result<Value> {
 
 impl Session {
     /// What New Document starts with: the factory settings, in the default units (Preferences
-    /// with no document open).
+    /// with no document open), with facing pages or not as the preferences say (Marian
+    /// DesignCraft: single pages).
     pub fn default_new_document(&self) -> NewDocument {
-        NewDocument { units: self.prefs.default_units.horizontal_units, ..NewDocument::default() }
+        NewDocument { units: self.prefs.default_units.horizontal_units, facing_pages: self.prefs.new_documents_facing, ..NewDocument::default() }
     }
 
     /// New Document's Preview: a document made as `file.new` would make it with `p`, shown while

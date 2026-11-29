@@ -10,6 +10,7 @@ use crate::Result;
 const DOC_KEYS: &[&str] = &[
     "horizontalUnits",
     "verticalUnits",
+    "textUnits",
     "keyboardIncrement",
     "kerningIncrement",
     "baselineGrid",
@@ -50,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Preferences",
             [],
             None,
-            "{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text Files), recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents)} → all application preferences",
+            "{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text Files), recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, textUnits? (paragraph indents and spacing), rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents)} → all application preferences",
             super::always,
             |s, p| {
                 let cur = serde_json::to_value(&s.prefs).map_err(|e| bad("prefs.set", e.to_string()))?;
@@ -67,7 +68,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Preferences",
             [],
             None,
-            "{horizontalUnits?, verticalUnits?: points|picas|inches|millimeters|…, keyboardIncrement? (pt), kerningIncrement? (1/1000 em: Alt+Left/Right in text), baselineGrid?: {start, increment, relativeTo, color, viewThreshold}, grid?: {horizontal, vertical, subdivisions, color, inBack}, pasteboard?: [h, v], marginColor?, columnColor?, bleedColor?, slugColor?: [r, g, b], advancedType?: {superscriptSize, superscriptPosition, subscriptSize, subscriptPosition} (%), overprintBlack?, glyphFallback? (draw characters the font lacks from fallback fonts; off: as the font's missing-glyph box), rulerOrigin?: spread|page|spine (what rulers and X/Y measure from, with the zero point)} → those settings",
+            "{horizontalUnits?, verticalUnits?: points|picas|inches|millimeters|…, textUnits? (paragraph indents and spacing), keyboardIncrement? (pt), kerningIncrement? (1/1000 em: Alt+Left/Right in text), baselineGrid?: {start, increment, relativeTo, color, viewThreshold}, grid?: {horizontal, vertical, subdivisions, color, inBack}, pasteboard?: [h, v], marginColor?, columnColor?, bleedColor?, slugColor?: [r, g, b], advancedType?: {superscriptSize, superscriptPosition, subscriptSize, subscriptPosition} (%), overprintBlack?, glyphFallback? (draw characters the font lacks from fallback fonts; off: as the font's missing-glyph box), rulerOrigin?: spread|page|spine (what rulers and X/Y measure from, with the zero point)} → those settings",
             has_doc,
             |s, p| {
                 let cur = serde_json::to_value(&s.doc()?.doc.settings).map_err(|e| bad("document.preferences", e.to_string()))?;
@@ -134,6 +135,7 @@ mod tests {
         assert!(s.execute("prefs.set", &json!({"nope": 1})).is_err());
         assert!(s.execute("prefs.set", &json!({"defaultUnits": {"horizontalUnit": "inches"}})).is_err());
         s.execute("file.new", &json!({})).unwrap();
+        let before = s.doc().unwrap().doc.settings.horizontal_units;
         let r = s
             .execute("document.preferences", &json!({"horizontalUnits": "millimeters", "keyboardIncrement": 2.5, "grid": {"subdivisions": 4}}))
             .unwrap();
@@ -145,7 +147,7 @@ mod tests {
         assert_eq!(st.grid.horizontal, 72.0, "the rest of the grid is kept");
         assert!(s.execute("document.preferences", &json!({"pageWidth": 100})).is_err(), "Document Setup's, not Preferences'");
         s.execute("edit.undo", &json!({})).unwrap();
-        assert_eq!(s.doc().unwrap().doc.settings.horizontal_units, designcraft_geom::Unit::Picas);
+        assert_eq!(s.doc().unwrap().doc.settings.horizontal_units, before, "undo puts the units back");
     }
 
     /// Units & Increments set with no document open are what new documents start with, as in
@@ -356,5 +358,37 @@ mod glyph_fallback_tests {
         s.execute("document.preferences", &json!({"glyphFallback": true})).unwrap();
         let back = designcraft_idml::import_idml(&designcraft_idml::export_idml(&s.doc().unwrap().doc)).unwrap();
         assert!(!back.settings.glyph_fallback, "as InDesign draws them");
+    }
+
+    /// Marian DesignCraft: preferences saved before the page/text units came in get inches for
+    /// the page and points for text once; a later choice of her own stays.
+    #[test]
+    fn marian_preferences_get_inches_and_points_once() {
+        use designcraft_geom::Unit;
+        let mut old: crate::Prefs = serde_json::from_value(json!({"defaultUnits": {"horizontalUnits": "picas", "verticalUnits": "picas"}})).unwrap();
+        old.marian_upgrade();
+        let u = old.default_units;
+        assert_eq!((u.horizontal_units, u.vertical_units, u.text_units), (Unit::Inches, Unit::Inches, Unit::Points));
+        assert!(!old.new_documents_facing, "single pages");
+        let mut s = Session::new();
+        s.prefs = old.clone();
+        s.execute("file.new", &json!({})).unwrap();
+        assert!(!s.doc().unwrap().doc.settings.facing_pages, "a new document starts with single pages");
+        old.default_units.horizontal_units = Unit::Millimeters;
+        let mut again: crate::Prefs = serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
+        again.marian_upgrade();
+        assert_eq!(again.default_units.horizontal_units, Unit::Millimeters, "her own later choice stays");
+    }
+
+    /// New documents start with the text units of the preferences.
+    #[test]
+    fn new_documents_take_the_text_units() {
+        use designcraft_geom::Unit;
+        let mut s = Session::new();
+        s.execute("prefs.set", &json!({"defaultUnits": {"textUnits": "millimeters"}})).unwrap();
+        s.execute("file.new", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.settings.text_units, Unit::Millimeters);
+        s.execute("document.preferences", &json!({"textUnits": "points"})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.settings.text_units, Unit::Points);
     }
 }

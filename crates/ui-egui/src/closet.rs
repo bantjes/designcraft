@@ -49,7 +49,8 @@ impl Shelf {
 
 use Shelf::{Basement, Closet};
 
-/// The sort Marian DesignCraft starts with (Emma's list, 28 October 2026).
+/// The sort Marian DesignCraft starts with (Emma's list, 28 October 2026; File › Export IDML back in
+/// use 29 November 2026, for sharing files with InDesign).
 pub const SHIPPED: &[(&str, Shelf)] = &[
     // Tools.
     ("tool:page", Basement),
@@ -108,7 +109,6 @@ pub const SHIPPED: &[(&str, Shelf)] = &[
     ("menu:app.exportText", Closet),
     ("menu:file.info", Closet),
     ("menu:app.printBooklet", Closet),
-    ("menu:app.exportIdml", Closet),
     ("menu:app.exportEpub", Basement),
     ("menu:app.exportFixedEpub", Basement),
     ("menu:app.exportInteractivePdf", Basement),
@@ -171,9 +171,8 @@ thread_local! {
 /// Whether the starting sort (and Marian DesignCraft's starting panel layout) applies.
 pub(crate) fn sorted() -> bool {
     #[cfg(test)]
-    if !SORTED.get() {
-        return false;
-    }
+    return SORTED.get();
+    #[cfg(not(test))]
     true
 }
 

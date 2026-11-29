@@ -448,7 +448,8 @@ fn control_paragraph(
         }
         vsep(ui);
     }
-    let units = app.session.active().map(|d| d.doc.settings.horizontal_units).unwrap_or(Unit::Picas);
+    // Indents and spacing are text measures: Preferences › Units & Increments › Text.
+    let units = crate::text_units(app);
     if let Some((k, v)) = indent_space_fields(ui, para, units, tr) {
         let _ = app.run("type.para", json!({"attrs": {k: v}}));
     }

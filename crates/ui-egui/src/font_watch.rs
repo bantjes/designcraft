@@ -120,7 +120,7 @@ mod platform {
             std::thread::sleep(LOOK_EVERY);
             looks = looks.wrapping_add(1);
             let changed = designcraft_fonts::platform_families_signature() != families
-                || (looks % FULL_EVERY == 0 && designcraft_fonts::platform_fonts_signature() != files);
+                || (looks.is_multiple_of(FULL_EVERY) && designcraft_fonts::platform_fonts_signature() != files);
             if !changed {
                 continue;
             }

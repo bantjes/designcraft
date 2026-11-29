@@ -53,9 +53,22 @@ impl DesignApp {
                         self.object_clip_text.clone()
                     }
                     None => {
-                        // Empty text counts as no text, as Paste reads it.
-                        self.object_clip_text = self.services.clipboard_text.as_mut().and_then(|f| f()).filter(|t| !t.is_empty());
-                        self.object_clip_change = self.services.clipboard_change.as_mut().and_then(|f| f());
+                        // Marian DesignCraft: other apps get the copied objects as PDF vector art.
+                        // The change count after that write tells Paste the clipboard still holds
+                        // this copy, so Paste here pastes the objects themselves.
+                        let pdf = designcraft_engine::cmd::copied_objects_pdf(&self.session).and_then(Result::ok);
+                        let written = match (pdf, self.services.clipboard_art.as_mut()) {
+                            (Some(pdf), Some(write)) => write(&pdf),
+                            _ => None,
+                        };
+                        if written.is_some() {
+                            self.object_clip_text = None;
+                            self.object_clip_change = written;
+                        } else {
+                            // Empty text counts as no text, as Paste reads it.
+                            self.object_clip_text = self.services.clipboard_text.as_mut().and_then(|f| f()).filter(|t| !t.is_empty());
+                            self.object_clip_change = self.services.clipboard_change.as_mut().and_then(|f| f());
+                        }
                         None
                     }
                 };

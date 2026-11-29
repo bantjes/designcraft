@@ -141,10 +141,17 @@ fn marian_setup(ui: &mut UiState) {
         ui.workspace = "Typography".into();
         ui.icon_groups = None;
     }
-    ui.dock_expanded = true;
-    ui.docking = None;
-    ui.floating.clear();
-    ui.docking_hidden = Default::default();
+    // Set-ups 2 to 4 put the panels in Marian's own layout; set-up 5 leaves the layout alone.
+    if ui.marian_setup < 4 {
+        ui.dock_expanded = true;
+        ui.docking = None;
+        ui.floating.clear();
+        ui.docking_hidden = Default::default();
+    }
+    // Set-up 5: with no document open, measures read in inches, as new documents' pages do.
+    if ui.marian_setup < 5 {
+        ui.units = designcraft_geom::Unit::Inches;
+    }
     ui.marian_setup = crate::state::MARIAN_SETUP;
 }
 

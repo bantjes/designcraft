@@ -2676,6 +2676,8 @@ fn type_shortcuts_insert_spaces_justify_all_lines_and_open_paragraph_rules() {
     assert_eq!(story_text(&app, &story), "a\u{2003}b", "⇧⌘M types an em space at the caret");
     press(&mut app, &ctx, Key::N, Modifiers::COMMAND | Modifiers::SHIFT);
     assert_eq!(story_text(&app, &story), "a\u{2003}\u{2002}b", "⇧⌘N an en space after it");
+    press(&mut app, &ctx, Key::Backslash, Modifiers::COMMAND);
+    assert_eq!(story_text(&app, &story), "a\u{2003}\u{2002}\u{e005}b", "⌘\\ an Indent to Here after it");
     app.run("type.justify", json!({})).unwrap();
     press(&mut app, &ctx, Key::F, Modifiers::COMMAND | Modifiers::SHIFT);
     assert_eq!(app.run("type.selectionAttrs", json!({})).unwrap()["para"]["align"], "fullyJustified", "⇧⌘F justifies all lines");
@@ -2691,6 +2693,7 @@ fn type_shortcuts_insert_spaces_justify_all_lines_and_open_paragraph_rules() {
         ("Cmd+Shift+F", "type.justifyAll"),
         ("Cmd+Shift+M", "app.insertEmSpace"),
         ("Cmd+Shift+N", "app.insertEnSpace"),
+        ("Cmd+\\", "app.insertIndentToHere"),
         ("Cmd+Alt+J", "app.paragraphRulesDialog"),
     ] {
         let owners: Vec<&str> = all.iter().filter(|(_, s)| s == sc).map(|(i, _)| i.as_str()).collect();

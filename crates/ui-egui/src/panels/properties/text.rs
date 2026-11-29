@@ -438,7 +438,8 @@ pub(super) fn paragraph_section(app: &mut DesignApp, ui: &mut Ui) {
 fn paragraph_more(app: &mut DesignApp, ui: &mut Ui, p: &Value, fw: f32) {
     let lang_ui = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang_ui, s).to_string();
-    let u = units(app);
+    // Indents and spacing are text measures: Preferences › Units & Increments › Text.
+    let u = crate::text_units(app);
     let half = (fw - 10.0) / 2.0;
     ui.add_space(4.0);
     let b = block(ui, 4.0 * FIELD_H + 15.0);

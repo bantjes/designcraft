@@ -92,6 +92,52 @@ fn adopt_text(d: &mut designcraft_doc::Document, slice: &mut designcraft_doc::St
     d.adopt_anchored_from(slice, src);
 }
 
+/// The largest copied art [`copied_objects_pdf`] cuts a page for, in points a side (5 m).
+const MAX_ART_SIDE: f64 = 14_400.0;
+
+/// Marian DesignCraft: the copied objects as a one-page PDF cut to their visible edges, for other
+/// apps (VectorCraft, Illustrator) to paste as vector art with real text. `None` with nothing
+/// copied; an error for art with no size or too large a page.
+pub fn copied_objects_pdf(s: &Session) -> Option<Result<Vec<u8>>> {
+    let clip = s.clipboard.as_ref()?;
+    Some(art_pdf(clip, &s.cache))
+}
+
+fn art_pdf(clip: &designcraft_doc::Document, cache: &designcraft_compose::Cache) -> Result<Vec<u8>> {
+    use designcraft_geom::{Affine, Vec2};
+    const ID: &str = "edit.copy";
+    let items = clip.spreads.first().map(|sp| sp.items.clone()).unwrap_or_default();
+    let r = items
+        .iter()
+        .map(|it| it.visible_bounds())
+        .filter(|b| b.x0.is_finite() && b.y0.is_finite() && b.x1.is_finite() && b.y1.is_finite())
+        .reduce(|a, b| a.union(b))
+        .ok_or_else(|| super::bad(ID, "the copied objects have no size"))?;
+    let (w, h) = (r.width().max(1.0), r.height().max(1.0));
+    if w > MAX_ART_SIDE || h > MAX_ART_SIDE {
+        return Err(super::bad(ID, "the copied objects are too large to hand to other apps"));
+    }
+    let mut d = clip.clone();
+    d.spreads.truncate(1);
+    let sp = d.spreads.first_mut().ok_or_else(|| super::bad(ID, "nothing was copied"))?;
+    let sp = Arc::make_mut(sp);
+    sp.pages.truncate(1);
+    let page = sp.pages.first_mut().ok_or_else(|| super::bad(ID, "nothing was copied"))?;
+    // One page around the art, at the spread's origin, with no parent page behind it.
+    page.x = 0.0;
+    page.width = w;
+    page.height = h;
+    page.parent = None;
+    let shift = Affine::translate(Vec2::new(-r.x0, -r.y0));
+    sp.items = items.iter().map(|it| Arc::new(designcraft_doc::Item { xf: shift * it.xf, ..(**it).clone() })).collect();
+    d.settings.page_width = w;
+    d.settings.page_height = h;
+    d.settings.facing_pages = false;
+    d.settings.bleed = [0.0; 4];
+    d.settings.slug = [0.0; 4];
+    designcraft_pdf::export_pdf(&d, cache, &Default::default()).map_err(|e| super::bad(ID, e.to_string()))
+}
+
 /// Plain text for the system clipboard after copying objects: the copied text frames' stories,
 /// or U+FFFC (object replacement character) when none has text. Paste reads it back as "the
 /// copied objects", not as text.
@@ -205,7 +251,7 @@ fn paste_text_frame(s: &mut Session, p: &Value, text: &str, slice: Option<(&desi
     let at = super::point_param(p, "at")
         .filter(|a| a.x.is_finite() && a.y.is_finite())
         .map(|a| Point::new(a.x.clamp(-LIMIT, LIMIT), a.y.clamp(-LIMIT, LIMIT)));
-    let lid = s.doc()?.active_layer;
+    let lid = paste_layer(s, "edit.paste")?;
     let cache = s.cache.clone();
     let text = if slice.is_some() { String::new() } else { outside_text(text)? };
     s.edit(|d, sel| {
@@ -494,17 +540,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 // As InDesign's with Paste Remembers Layers off: the objects go onto the layer
                 // being worked on, not the one they were copied from, and never onto a locked or
                 // hidden layer.
-                let st = s.doc()?;
-                let target = st.doc.layer(st.active_layer).map(|l| l.id).unwrap_or_else(|| st.doc.default_layer());
-                if let Some(l) = st.doc.layer(target)
-                    && (l.locked || !l.visible)
-                {
-                    let why = if l.locked { "locked" } else { "hidden" };
-                    return Err(super::bad(
-                        "edit.paste",
-                        format!("the layer \u{201c}{}\u{201d} is {why}: unlock it or choose another layer to paste onto", l.name),
-                    ));
-                }
+                let target = paste_layer(s, "edit.paste")?;
                 let mut clip = (*clip).clone();
                 if let Some(sp) = clip.spreads.first_mut() {
                     for it in Arc::make_mut(sp).items.iter_mut() {
@@ -557,6 +593,21 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// `it` and everything inside it on layer `l` (nesting is bounded as copies are).
+/// The layer a paste puts new objects on: the one being worked on, as InDesign's with Paste
+/// Remembers Layers off. A locked or hidden one takes nothing: every paste (objects, text as a new
+/// frame, a picture or SVG from another app) is refused with the reason.
+pub(super) fn paste_layer(s: &Session, id: &str) -> Result<designcraft_doc::LayerId> {
+    let st = s.doc()?;
+    let target = st.doc.layer(st.active_layer).map(|l| l.id).unwrap_or_else(|| st.doc.default_layer());
+    if let Some(l) = st.doc.layer(target)
+        && (l.locked || !l.visible)
+    {
+        let why = if l.locked { "locked" } else { "hidden" };
+        return Err(super::bad(id, format!("the layer \u{201c}{}\u{201d} is {why}: unlock it or choose another layer to paste onto", l.name)));
+    }
+    Ok(target)
+}
+
 fn onto_layer(it: &mut designcraft_doc::Item, l: designcraft_doc::LayerId, depth: usize) {
     it.layer = l;
     if depth > 64 {
@@ -839,6 +890,25 @@ mod paste_tests {
 
     /// Paste and Paste in Place put the objects on the spread they are given (the first without one).
     #[test]
+    fn copied_objects_make_a_pdf_page_the_size_of_the_art() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        assert!(crate::cmd::copied_objects_pdf(&s).is_none(), "nothing copied yet");
+        let a = s.execute("frame.create", &json!({"rect": [100, 100, 200, 150], "content": "text", "text": "Hello"})).unwrap()["id"].clone();
+        let b = s.execute("frame.create", &json!({"rect": [300, 400, 350, 450]})).unwrap()["id"].clone();
+        s.execute("selection.set", &json!({"ids": [a, b]})).unwrap();
+        s.execute("edit.copy", &json!({})).unwrap();
+        let pdf = crate::cmd::copied_objects_pdf(&s).unwrap().unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
+        // One page, cut to the two frames (about 250 by 350 pt), not the 612 by 792 pt page.
+        let text = String::from_utf8_lossy(&pdf);
+        let mediabox = text.split("/MediaBox").nth(1).unwrap().split(']').next().unwrap().to_string();
+        let nums: Vec<f64> = mediabox.trim_start_matches([' ', '[']).split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        let (w, h) = (nums[2] - nums[0], nums[3] - nums[1]);
+        assert!((250.0..300.0).contains(&w) && (350.0..400.0).contains(&h), "{mediabox}");
+    }
+
+    #[test]
     fn paste_goes_onto_the_active_layer_and_never_a_locked_one() {
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
@@ -857,6 +927,16 @@ mod paste_tests {
         let count = s.doc().unwrap().doc.spreads[0].items.len();
         assert!(s.execute("edit.paste", &json!({})).is_err());
         assert_eq!(s.doc().unwrap().doc.spreads[0].items.len(), count);
+        // Nor does art pasted from another app: SVG, or a picture.
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+        assert!(s.execute("edit.pasteSvg", &json!({"svg": svg})).is_err());
+        let png = crate::cmd::base64_encode(&crate::cmd::pasted_png(2, 2, vec![255; 16]).unwrap());
+        assert!(s.execute("edit.pasteImage", &json!({"base64": png})).is_err());
+        assert_eq!(s.doc().unwrap().doc.spreads[0].items.len(), count);
+        // Unlocked, both paste.
+        s.execute("layer.set", &json!({"id": active.0, "locked": false})).unwrap();
+        s.execute("edit.pasteSvg", &json!({"svg": svg})).unwrap();
+        s.execute("edit.pasteImage", &json!({"base64": png})).unwrap();
     }
 
     #[test]

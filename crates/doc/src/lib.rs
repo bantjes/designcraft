@@ -432,6 +432,8 @@ pub struct DocSettings {
     pub slug: [f64; 4],
     pub horizontal_units: Unit,
     pub vertical_units: Unit,
+    /// Marian DesignCraft: the unit of paragraph indents and spacing, apart from the rulers'.
+    pub text_units: Unit,
     pub baseline_grid: BaselineGrid,
     pub grid: DocumentGrid,
     /// Pasteboard extent around spreads (horizontal, vertical).
@@ -647,6 +649,7 @@ impl Default for DocSettings {
             slug: [0.0; 4],
             horizontal_units: Unit::Picas,
             vertical_units: Unit::Picas,
+            text_units: Unit::Points,
             baseline_grid: BaselineGrid::default(),
             grid: DocumentGrid::default(),
             pasteboard: (72.0, 72.0),

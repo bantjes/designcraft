@@ -3150,7 +3150,7 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                     });
                 }
                 "units" => {
-                    crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Ruler Units")).font(semibold(12.0)));
+                    crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Page (Ruler Units)")).font(semibold(12.0)));
                     egui::Grid::new("pref_units").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                         crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Origin:"));
                         let cur = d.fields.get("rulerOrigin").and_then(Value::as_str).unwrap_or("spread").to_string();
@@ -3186,6 +3186,32 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                             ui.end_row();
                         }
                     });
+                    // Marian DesignCraft: text measures in a unit of their own, apart from the page's.
+                    ui.add_space(6.0);
+                    crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Text")).font(semibold(12.0)));
+                    egui::Grid::new("pref_text_units").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        let label = crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Indents and Spacing:"));
+                        let cur: Unit = d.fields.get("textUnits").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or(Unit::Points);
+                        craft_ui::ComboBox::from_id_salt("textUnits")
+                            .selected_text(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, cur.label())))
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for u in Unit::ALL {
+                                    if ui.selectable_label(u == cur, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, u.label()))).clicked() {
+                                        d.fields.insert("textUnits".into(), json!(u));
+                                    }
+                                }
+                            })
+                            .response
+                            .labelled_by(label.id);
+                        ui.end_row();
+                    });
+                    crate::rtl::label(
+                        ui,
+                        egui::RichText::new(crate::i18n::tr(&app.ui.language, "Type size, leading and baseline shift are always in points."))
+                            .size(11.0)
+                            .color(crate::theme::Tokens::get(ui.ctx()).text_dim),
+                    );
                     ui.add_space(6.0);
                     ui.label(crate::rtl::widget(
                         ui,
@@ -5582,6 +5608,9 @@ fn confirm_part4(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             if let Some(vertical) = d.fields.get("verticalUnits") {
                 doc["verticalUnits"] = vertical.clone();
             }
+            if let Some(text) = d.fields.get("textUnits").filter(|t| t.is_string()) {
+                doc["textUnits"] = text.clone();
+            }
             if let Some(o) = d.fields.get("rulerOrigin").filter(|o| o.is_string()) {
                 doc["rulerOrigin"] = o.clone();
             }
@@ -6281,7 +6310,7 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                     ] {
                         crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, label));
                         let v = cur(d, &format!("p.{key}"), &pv[key]).as_f64();
-                        if let Some(n) = crate::widgets::measure(ui, &format!("ps{key}"), v, units, 80.0) {
+                        if let Some(n) = crate::widgets::measure(ui, &format!("ps{key}"), v, crate::text_units(app), 80.0) {
                             d.fields.insert(format!("p.{key}"), json!(n));
                         }
                         ui.end_row();
@@ -7739,7 +7768,7 @@ fn default_units_of(d: &Dialog) -> Result<Option<Value>, String> {
         return Ok(None);
     }
     let mut du = json!({});
-    for k in ["horizontalUnits", "verticalUnits", "rulerOrigin"] {
+    for k in ["horizontalUnits", "verticalUnits", "textUnits", "rulerOrigin"] {
         if let Some(v) = d.fields.get(k).filter(|v| v.is_string()) {
             du[k] = v.clone();
         }

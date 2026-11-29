@@ -1,7 +1,7 @@
 use super::text::{half_field, half_field_or_clear, kerning_control, language_menu};
 use super::{
-    Align, DesignApp, FIELD_H, NumField, Sense, Tokens, Ui, Value, block, caption, full_width, json, number, place, pos2, sub, text_attrs, units,
-    vec2, widgets,
+    Align, DesignApp, FIELD_H, NumField, Sense, Tokens, Ui, Value, block, caption, full_width, json, number, place, pos2, sub, text_attrs, vec2,
+    widgets,
 };
 
 pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
@@ -221,7 +221,8 @@ pub fn paragraph_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     };
     let lang_ui = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang_ui, s).to_string();
-    let u = units(app);
+    // Indents and spacing are text measures: Preferences › Units & Increments › Text.
+    let u = crate::text_units(app);
     let p = a["para"].clone();
     let fw = full_width(ui);
     let half = (fw - 10.0) / 2.0;

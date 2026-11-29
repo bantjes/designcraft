@@ -200,7 +200,7 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
         return enabled(app, "object.fit");
     }
     // Em Space and En Space go in at an insertion point only; they do not replace selected text.
-    if matches!(id, "app.insertEmSpace" | "app.insertEnSpace") {
+    if matches!(id, "app.insertEmSpace" | "app.insertEnSpace" | "app.insertIndentToHere") {
         let caret = app.session.active().and_then(|d| d.selection.text).is_some_and(|t| t.is_caret());
         return caret && enabled(app, "text.insert");
     }

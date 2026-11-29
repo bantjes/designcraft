@@ -91,10 +91,36 @@ impl DesignApp {
             return Ok(Value::Null);
         }
         let typing = self.session.active().is_some_and(|d| d.selection.text.is_some());
+        // A picture egui read from the clipboard may stand beside the same art as SVG (VectorCraft
+        // puts both): the SVG pastes as editable paths.
+        let image = match image {
+            ClipboardImage::Pixels { .. } if !typing => match self.services.clipboard_image.as_mut().and_then(|f| f()) {
+                Some(svg @ ClipboardImage::Svg(_)) => svg,
+                _ => image,
+            },
+            image => image,
+        };
+        if let ClipboardImage::Svg(svg) = image {
+            if typing {
+                let e = "To paste the art, stop editing the text first (Esc).".to_string();
+                self.status(e.clone());
+                return Err(e);
+            }
+            let mut params = json!({"svg": svg});
+            if let Some((spread, at)) = canvas::view_centre(self)
+                && let Ok(spread) = serde_json::to_value(spread)
+                && let Some(o) = params.as_object_mut()
+            {
+                o.insert("spread".into(), spread);
+                o.insert("at".into(), json!([at.x, at.y]));
+            }
+            return self.run("edit.pasteSvg", params);
+        }
         let file = if typing {
             Err("To paste the image, stop editing the text first (Esc).".to_string())
         } else {
             match image {
+                ClipboardImage::Svg(_) => Err("the clipboard's art could not be read".to_string()),
                 ClipboardImage::Pixels { width, height, rgba } => {
                     designcraft_engine::cmd::pasted_png(width, height, rgba).map(|png| (png, designcraft_engine::cmd::PASTED_IMAGE_NAME.to_string()))
                 }

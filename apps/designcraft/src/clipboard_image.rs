@@ -68,6 +68,11 @@ pub fn change_count() -> Option<i64> {
 }
 
 fn read_now() -> Option<ClipboardImage> {
+    // Marian DesignCraft: vector art as SVG first (VectorCraft puts it beside a picture).
+    #[cfg(target_os = "macos")]
+    if let Some(svg) = mac::svg() {
+        return Some(ClipboardImage::Svg(svg));
+    }
     let mut clipboard = arboard::Clipboard::new().ok()?;
     if let Ok(image) = clipboard.get_image() {
         let width = u32::try_from(image.width).ok()?;
@@ -92,6 +97,50 @@ fn first_image_file(paths: &[PathBuf]) -> Option<ClipboardImage> {
 
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The largest SVG Paste reads from the pasteboard, in bytes.
+#[cfg(target_os = "macos")]
+const MAX_SVG_BYTES: usize = 64 << 20;
+
+/// Marian DesignCraft: the macOS pasteboard's vector art, in and out.
+#[cfg(target_os = "macos")]
+pub mod mac {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSData, NSString};
+
+    /// The pasteboard's SVG (`public.svg-image`), when it holds SVG markup of a size Paste takes.
+    pub fn svg() -> Option<String> {
+        autoreleasepool(|_| {
+            let data = NSPasteboard::generalPasteboard().dataForType(&NSString::from_str("public.svg-image"))?;
+            if data.length() > super::MAX_SVG_BYTES {
+                log::warn!("clipboard: the SVG is larger than {} bytes; pasting its picture", super::MAX_SVG_BYTES);
+                return None;
+            }
+            let text = String::from_utf8(data.to_vec()).ok()?;
+            designcraft_engine::cmd::is_svg_markup(&text).then_some(text)
+        })
+    }
+
+    /// Puts `pdf` on the pasteboard, under both of PDF's type names, in place of what was there.
+    /// Returns the pasteboard's change count after the write.
+    pub fn write_pdf(pdf: &[u8]) -> Option<i64> {
+        autoreleasepool(|_| {
+            let pasteboard = NSPasteboard::generalPasteboard();
+            pasteboard.clearContents();
+            let data = NSData::with_bytes(pdf);
+            let mut wrote = false;
+            for ty in ["com.adobe.pdf", "Apple PDF pasteboard type"] {
+                wrote |= pasteboard.setData_forType(Some(&data), &NSString::from_str(ty));
+            }
+            if !wrote {
+                log::warn!("clipboard: the pasteboard took no PDF");
+                return None;
+            }
+            i64::try_from(pasteboard.changeCount()).ok()
+        })
+    }
 }
 
 #[cfg(test)]

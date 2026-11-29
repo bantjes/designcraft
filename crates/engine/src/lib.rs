@@ -271,6 +271,32 @@ pub struct Prefs {
     /// Marian DesignCraft: the text new documents start with (their Basic Paragraph), when that
     /// font is installed.
     pub default_text: DefaultText,
+    /// Marian DesignCraft: whether new documents start with facing pages (the factory's do; Marian
+    /// DesignCraft's start with single pages, from [`Prefs::marian_upgrade`]).
+    pub new_documents_facing: bool,
+    /// Marian DesignCraft: which of [`Prefs::marian_upgrade`]'s changes these preferences have had.
+    /// Missing (older files) reads as 0, not as the latest.
+    #[serde(default)]
+    pub marian_setup: u32,
+}
+
+/// The latest Marian change to the engine preferences. 1 (2026-11-29): new documents' page in
+/// inches, their text in points and single pages. The app applies it when it starts
+/// (`marian_upgrade`), so the engine's and the interface's tests keep the factory settings.
+pub const MARIAN_PREFS_SETUP: u32 = 1;
+
+impl Prefs {
+    /// Brings preferences saved before the latest Marian change up to it, once; later choices of
+    /// her own stay.
+    pub fn marian_upgrade(&mut self) {
+        if self.marian_setup < 1 {
+            self.default_units.horizontal_units = designcraft_geom::Unit::Inches;
+            self.default_units.vertical_units = designcraft_geom::Unit::Inches;
+            self.default_units.text_units = designcraft_geom::Unit::Points;
+            self.new_documents_facing = false;
+        }
+        self.marian_setup = self.marian_setup.max(MARIAN_PREFS_SETUP);
+    }
 }
 
 /// The font, size and leading of a new document's Basic Paragraph.
@@ -301,6 +327,8 @@ impl Default for DefaultText {
 pub struct DefaultUnits {
     pub horizontal_units: designcraft_geom::Unit,
     pub vertical_units: designcraft_geom::Unit,
+    /// Marian DesignCraft: paragraph indents and spacing.
+    pub text_units: designcraft_geom::Unit,
     pub ruler_origin: designcraft_doc::RulerOrigin,
     /// Cursor Key, in points.
     pub keyboard_increment: f64,
@@ -309,12 +337,14 @@ pub struct DefaultUnits {
 }
 
 impl Default for DefaultUnits {
-    /// A new document's own settings.
+    /// A new document's own settings (Marian DesignCraft's inches come with
+    /// [`Prefs::marian_upgrade`]).
     fn default() -> Self {
         let d = designcraft_doc::DocSettings::default();
         DefaultUnits {
             horizontal_units: designcraft_geom::Unit::Picas,
             vertical_units: designcraft_geom::Unit::Picas,
+            text_units: designcraft_geom::Unit::Points,
             ruler_origin: d.ruler_origin,
             keyboard_increment: d.keyboard_increment,
             kerning_increment: d.kerning_increment,
@@ -330,6 +360,7 @@ impl DefaultUnits {
         if !preset && settings.horizontal_units == self.horizontal_units {
             settings.vertical_units = self.vertical_units;
         }
+        settings.text_units = self.text_units;
         settings.ruler_origin = self.ruler_origin;
         settings.keyboard_increment = self.keyboard_increment;
         settings.kerning_increment = self.kerning_increment;
@@ -450,6 +481,8 @@ impl Default for Prefs {
             save_format: SaveFormat::Designcraft,
             default_units: DefaultUnits::default(),
             default_text: DefaultText::default(),
+            new_documents_facing: true,
+            marian_setup: 0,
         }
     }
 }

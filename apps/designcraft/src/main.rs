@@ -201,6 +201,8 @@ fn load_prefs(app: &mut DesignApp) {
     {
         app.session.prefs = prefs;
     }
+    // Marian DesignCraft's settings: inches, points and single pages, once (a first start too).
+    app.session.prefs.marian_upgrade();
 }
 
 fn save_prefs(app: &DesignApp) {
@@ -228,6 +230,8 @@ fn services() -> Services {
         clipboard_image: Some(Box::new(clipboard_image::read)),
         #[cfg(target_os = "macos")]
         clipboard_change: Some(Box::new(clipboard_image::change_count)),
+        #[cfg(target_os = "macos")]
+        clipboard_art: Some(Box::new(clipboard_image::mac::write_pdf)),
         #[cfg(target_os = "macos")]
         pointer: Some(Box::new(pointer::screen_position)),
         ..Default::default()

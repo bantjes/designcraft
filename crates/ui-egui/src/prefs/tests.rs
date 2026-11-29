@@ -420,3 +420,12 @@ fn read_preferences_migrates_named_pdf_preset_flatten_and_keeps_custom() {
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": "low"})), Some(true));
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": ""})), Some(false));
 }
+
+/// Set-up 5 measures in inches with no document open and keeps the panel layout she left.
+#[test]
+fn marian_setup_five_keeps_the_panel_layout() {
+    crate::closet::use_starting_sort();
+    let ui = load(json!({"marianSetup": 4, "units": "picas", "floating": [["swatches", [100.0, 120.0]]]}));
+    assert_eq!((ui.units, ui.marian_setup), (designcraft_geom::Unit::Inches, crate::state::MARIAN_SETUP));
+    assert!(!ui.floating.is_empty(), "her panel layout stays");
+}

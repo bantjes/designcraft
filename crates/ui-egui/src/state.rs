@@ -89,7 +89,8 @@ pub enum ScreenMode {
 /// layout saved by set-up 2 goes back to Marian's own once (the workspace she chose stays).
 /// 4 (2026-11-15): the iconic column is at the window's edge, outside the Layers column, and
 /// holds the type panels again (no reset for that: she had moved them there herself).
-pub const MARIAN_SETUP: u32 = 4;
+/// 5 (2026-11-29): inches with no document open; the panel layout stays as she left it.
+pub const MARIAN_SETUP: u32 = 5;
 
 /// A saved workspace: which bars show and where the panels are.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -533,7 +534,7 @@ impl Default for UiState {
             docking_focused: None,
             dock_expanded: true,
             icon_groups: None,
-            units: Unit::Picas,
+            units: if crate::closet::sorted() { Unit::Inches } else { Unit::Picas },
             workspace: if crate::closet::sorted() { "Typography" } else { "Essentials" }.into(),
             marian_setup: if crate::closet::sorted() { MARIAN_SETUP } else { 0 },
             custom_workspaces: Vec::new(),

@@ -94,6 +94,7 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
         None => return Err(bad(ID, "missing base64")),
     };
     check_pasted_base64(b64).map_err(|e| bad(ID, e))?;
+    super::edit::paste_layer(s, ID)?;
     let name = match p.get("name") {
         None | Some(Value::Null) => PASTED_IMAGE_NAME,
         Some(Value::String(n)) if !n.trim().is_empty() => n.as_str(),

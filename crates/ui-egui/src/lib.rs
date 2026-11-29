@@ -373,6 +373,12 @@ pub fn show_rtl_control(app: &DesignApp, already_right_to_left: bool) -> bool {
     already_right_to_left || rtl_features(app)
 }
 
+/// Marian DesignCraft: the unit of paragraph indents and spacing, the document's own text unit
+/// (Preferences › Units & Increments › Text), or the default for new documents.
+pub(crate) fn text_units(app: &DesignApp) -> designcraft_geom::Unit {
+    app.session.active().map_or(app.session.prefs.default_units.text_units, |st| st.doc.settings.text_units)
+}
+
 #[cfg(test)]
 mod tests;
 
