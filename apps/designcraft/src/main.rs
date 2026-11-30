@@ -22,6 +22,8 @@ mod native_menu;
 #[cfg(target_os = "macos")]
 mod pointer;
 mod profile;
+#[cfg(target_os = "macos")]
+mod save_panel;
 mod window_frame;
 
 use designcraft_engine::Session;
@@ -232,6 +234,8 @@ fn services() -> Services {
         clipboard_change: Some(Box::new(clipboard_image::change_count)),
         #[cfg(target_os = "macos")]
         clipboard_art: Some(Box::new(clipboard_image::mac::write_pdf)),
+        #[cfg(target_os = "macos")]
+        save_panel: Some(Box::new(save_panel::show)),
         #[cfg(target_os = "macos")]
         pointer: Some(Box::new(pointer::screen_position)),
         ..Default::default()

@@ -51,10 +51,12 @@ muda = { version = "0.21", default-features = false }
 # versions muda uses, through safe methods. `NSPasteboard`: the pasteboard's change count, which
 # tells Paste whether anything was copied since an object Copy (src/clipboard_image.rs).
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSPasteboard", "NSResponder", "NSScreen", "NSTextInputContext"] }
+# Marian DesignCraft: `NSSavePanel` and the rest, the Save panel's Format menu (src/save_panel.rs).
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSControl", "NSButton", "NSEvent", "NSMenu", "NSPanel", "NSPasteboard", "NSPopUpButton", "NSResponder", "NSSavePanel", "NSScreen", "NSText", "NSTextField", "NSTextInputContext", "NSView", "NSWindow"] }
+block2 = "0.6"
 # Files dragged in from the Finder: the pointer's place on the screen (src/pointer.rs). `NSData`,
 # `NSString`: vector art on the pasteboard, SVG in and PDF out (src/clipboard_image.rs).
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSString", "NSURL"] }
 # The window's `movable` flag follows the application bar's controls.
 craft-window = { workspace = true }
 # Finder double-clicks, Open With, Dock drops and `open -a DesignCraft brochure.idml` arrive as a

@@ -80,6 +80,20 @@ enum Step {
 #[cfg(not(target_arch = "wasm32"))]
 pub type Dialogs = craft_dialogs::Dialogs<Asked>;
 
+/// Marian DesignCraft: a document Save panel with a Format menu that is showing, and what its
+/// answer does.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct OpenSavePanel {
+    panel: Box<dyn crate::services::SavePanel>,
+    key: AskKey,
+    dialog: Option<String>,
+    then: Then,
+}
+
+/// Marian DesignCraft: the formats a document saves as, in the Save panel's Format menu.
+#[cfg(not(target_arch = "wasm32"))]
+const SAVE_FORMATS: [(&str, &str); 2] = [("DesignCraft (.designcraft)", "designcraft"), ("InDesign Markup (.idml)", "idml")];
+
 /// A dialog that can't show (no window, no platform dialog) and the reason.
 #[cfg(not(target_arch = "wasm32"))]
 const DIALOG_UNAVAILABLE: &str = "The file dialog couldn't be shown";
@@ -199,7 +213,41 @@ impl DesignApp {
             if let Some(ext) = &ext {
                 dialog = dialog.filter(ext.to_ascii_uppercase(), &[ext.as_str()]);
             }
-            self.ask_file(dialog, bound, Step::Save { ext, then: Box::new(then) });
+            let then: Then = Box::new(then);
+            // Marian DesignCraft: a document's save offers its formats in a Format menu.
+            let initial = ext.as_deref().and_then(|e| SAVE_FORMATS.iter().position(|(_, f)| f.eq_ignore_ascii_case(e)));
+            let then = match (initial, self.save_panel_open.is_none(), self.services.save_panel.take()) {
+                (Some(initial), true, Some(mut show)) => {
+                    let lang = &self.ui.language;
+                    let request = crate::services::SavePanelRequest {
+                        directory: dialog.directory.clone(),
+                        name: name.clone(),
+                        label: crate::i18n::tr(lang, "Format:").to_string(),
+                        formats: SAVE_FORMATS.iter().map(|(label, ext)| (crate::i18n::tr(lang, label).to_string(), (*ext).to_string())).collect(),
+                        initial,
+                    };
+                    let shown = show(request);
+                    self.services.save_panel = Some(show);
+                    match shown {
+                        Some(panel) => {
+                            let key = AskKey {
+                                request: craft_dialogs::Request::File(dialog),
+                                doc: self.bound_doc(bound),
+                                origin: std::panic::Location::caller(),
+                            };
+                            let dialog = self.ui.dialog.as_ref().map(|d| d.id.clone());
+                            self.save_panel_open = Some(OpenSavePanel { panel, key, dialog, then });
+                            return Ok(Value::Null);
+                        }
+                        None => then,
+                    }
+                }
+                (_, _, show) => {
+                    self.services.save_panel = show;
+                    then
+                }
+            };
+            self.ask_file(dialog, bound, Step::Save { ext, then });
             Ok(Value::Null)
         }
         #[cfg(target_arch = "wasm32")]
@@ -247,7 +295,7 @@ impl DesignApp {
     /// A dialog is showing or waiting to show, or its answer hasn't run yet.
     pub(crate) fn file_dialogs_pending(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return !self.asked.is_empty() || !self.held_answers.is_empty();
+        return !self.asked.is_empty() || !self.held_answers.is_empty() || self.save_panel_open.is_some();
         #[cfg(target_arch = "wasm32")]
         false
     }
@@ -275,6 +323,7 @@ impl DesignApp {
         for held in std::mem::take(&mut self.held_answers) {
             self.continue_in(held);
         }
+        self.poll_save_panel();
         for (asked, answer) in self.file_dialogs.take_answers() {
             let Asked { key, dialog, step } = asked;
             if let Some(i) = self.asked.iter().position(|k| *k == key) {
@@ -299,17 +348,42 @@ impl DesignApp {
                 }
                 (Step::Save { ext, then }, Answer::Paths(paths)) => {
                     let Some(picked) = paths.into_iter().next() else { continue };
-                    let path = picked_save_path(picked.clone(), ext.as_deref());
-                    if path != picked && path.exists() {
-                        self.ask_replace(key, dialog, path, then);
-                    } else {
-                        self.saved_to(Held { doc, dialog, then, path: path.to_string_lossy().to_string() });
-                    }
+                    self.answer_save(key, dialog, picked, ext.as_deref(), then);
                 }
                 (Step::Replace { path, then }, Answer::Message(MessageResult::Yes)) => self.saved_to(Held { doc, dialog, then, path }),
                 // Cancel, or No to replacing the file: nothing happens.
                 _ => {}
             }
+        }
+    }
+
+    /// A save dialog chose `picked`: save there, with `ext` added to a name typed without it, after
+    /// the replace-file question when the added extension names a file that exists.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn answer_save(&mut self, key: AskKey, dialog: Option<String>, picked: std::path::PathBuf, ext: Option<&str>, then: Then) {
+        let path = picked_save_path(picked.clone(), ext);
+        if path != picked && path.exists() {
+            self.ask_replace(key, dialog, path, then);
+        } else {
+            let doc = key.doc;
+            self.saved_to(Held { doc, dialog, then, path: path.to_string_lossy().to_string() });
+        }
+    }
+
+    /// Marian DesignCraft: polls the Save panel with a Format menu while it shows (it renames the
+    /// file when a format is picked), and runs its answer once it closes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_save_panel(&mut self) {
+        let Some(open) = self.save_panel_open.as_mut() else { return };
+        let Some(answer) = open.panel.poll() else {
+            if let Some(ctx) = self.dialog_wake.get() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            return;
+        };
+        let Some(OpenSavePanel { key, dialog, then, .. }) = self.save_panel_open.take() else { return };
+        if let Some((picked, ext)) = answer {
+            self.answer_save(key, dialog, picked, Some(&ext), then);
         }
     }
 
@@ -670,5 +744,45 @@ mod tests {
         app.settle_dialogs();
         assert_eq!(app.session.documents().len(), 1, "the chosen document opened once");
         assert_eq!(app.session.active().and_then(|d| d.path.clone()).map(PathBuf::from), Some(path));
+    }
+
+    /// Marian DesignCraft: a Save panel that answers with a name typed without an extension and
+    /// IDML picked in its Format menu.
+    struct PickedIdml(PathBuf);
+
+    impl crate::services::SavePanel for PickedIdml {
+        fn poll(&mut self) -> Option<Option<(PathBuf, String)>> {
+            Some(Some((self.0.clone(), "idml".to_string())))
+        }
+    }
+
+    /// Marian DesignCraft: Save As offers both document formats, starting with the one the
+    /// preferences save as, and the format picked decides the file written.
+    #[test]
+    fn save_as_writes_the_format_picked_in_the_save_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = dir.path().join("Brochure");
+        let offered = std::rc::Rc::new(std::cell::Cell::new(usize::MAX));
+        let (answer, seen) = (typed.clone(), offered.clone());
+        let services = crate::Services {
+            save_panel: Some(Box::new(move |req: crate::services::SavePanelRequest| {
+                assert!(req.formats.iter().any(|(_, e)| e == "designcraft") && req.formats.iter().any(|(_, e)| e == "idml"));
+                assert_eq!(req.formats.get(req.initial).map(|(_, e)| e.as_str()), Some("designcraft"));
+                seen.set(req.formats.len());
+                Some(Box::new(PickedIdml(answer.clone())) as Box<dyn crate::services::SavePanel>)
+            })),
+            ..Default::default()
+        };
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), services);
+        app.run("file.new", serde_json::json!({})).unwrap();
+        app.run("app.saveDialog", serde_json::json!({})).unwrap();
+        assert!(offered.get() >= 2, "the Save panel with the formats showed");
+        assert!(app.file_dialogs_pending());
+        app.handle_file_dialog_answers();
+        let written = dir.path().join("Brochure.idml");
+        assert!(written.exists(), "the name took the picked format's extension");
+        assert!(designcraft_engine::SaveFormat::of_path(&written.to_string_lossy()) == designcraft_engine::SaveFormat::Idml);
+        assert!(std::fs::read(&written).unwrap().starts_with(b"PK"), "an IDML package, not a DesignCraft file");
+        assert!(!app.file_dialogs_pending());
     }
 }

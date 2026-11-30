@@ -75,8 +75,8 @@ pub use app::opens_as_document;
 pub use clock::now_ms;
 pub use key_names::{drop_key_name_text, is_key_name};
 pub use services::{
-    ClipboardChangeFn, ClipboardFn, ClipboardImage, ClipboardImageFn, DownloadFn, Inbox, OpenAsyncFn, PointerFn, ReadFn, Services, WindowFrameFn,
-    WriteFn,
+    ClipboardChangeFn, ClipboardFn, ClipboardImage, ClipboardImageFn, DownloadFn, Inbox, OpenAsyncFn, PointerFn, ReadFn, SavePanel, SavePanelFn,
+    SavePanelRequest, Services, WindowFrameFn, WriteFn,
 };
 pub(crate) use state::second_window_viewport;
 pub use state::{CanvasCache, HiddenPanels, ImportRequest, ImportedFile, PdfExportSettings, Perf, SavedWorkspace, ScreenMode, Shown, UiState, View};
@@ -161,6 +161,9 @@ pub struct DesignApp {
     /// Dialog answers waiting for an egui dialog to close.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) held_answers: Vec<app::file_dialogs::Held>,
+    /// Marian DesignCraft: the document Save panel with a Format menu, while it is showing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) save_panel_open: Option<app::file_dialogs::OpenSavePanel>,
     /// The context the dialogs' wake-up repaints, once the first frame has run.
     #[cfg(not(target_arch = "wasm32"))]
     dialog_wake: std::sync::Arc<std::sync::OnceLock<egui::Context>>,

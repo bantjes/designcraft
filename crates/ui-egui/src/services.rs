@@ -46,6 +46,32 @@ pub type ClipboardImageFn = Box<dyn FnMut() -> Option<ClipboardImage>>;
 /// when it took nothing.
 pub type ClipboardArtFn = Box<dyn FnMut(&[u8]) -> Option<i64>>;
 
+/// Marian DesignCraft: what a document's Save panel with a Format menu starts with.
+pub struct SavePanelRequest {
+    /// The folder it opens in, when there is one.
+    pub directory: Option<std::path::PathBuf>,
+    /// The suggested name, with the extension of the format selected at first.
+    pub name: String,
+    /// The Format menu's label ("Format:"), translated.
+    pub label: String,
+    /// The formats in the menu: a translated name and the extension a pick gives the name.
+    pub formats: Vec<(String, String)>,
+    /// The format selected at first.
+    pub initial: usize,
+}
+
+/// Marian DesignCraft: a Save panel that is showing. The app polls it every frame while it is
+/// up: picking a format renames the file to that format's extension, and the answer arrives here.
+pub trait SavePanel {
+    /// `None` while the panel is open; then `Some(None)` for Cancel, or the path chosen and the
+    /// extension of the format selected in the menu.
+    fn poll(&mut self) -> Option<Option<(std::path::PathBuf, String)>>;
+}
+
+/// Marian DesignCraft: shows a document Save panel with a Format menu (macOS, whose standard
+/// panel lists no formats). `None` when it can't be shown; the ordinary save dialog shows then.
+pub type SavePanelFn = Box<dyn FnMut(SavePanelRequest) -> Option<Box<dyn SavePanel>>>;
+
 /// A number the system raises with every copy to the clipboard (the macOS pasteboard's change
 /// count), read without waiting for the clipboard's owner.
 pub type ClipboardChangeFn = Box<dyn FnMut() -> Option<i64>>;
@@ -88,6 +114,9 @@ pub struct Services {
     pub clipboard_change: Option<ClipboardChangeFn>,
     /// Marian DesignCraft: copied objects as PDF on the system clipboard, for other apps.
     pub clipboard_art: Option<ClipboardArtFn>,
+    /// Marian DesignCraft: the document Save panel with a Format menu (DesignCraft or IDML), for
+    /// Save, Save As and Save a Copy. `None`: the ordinary save dialog.
+    pub save_panel: Option<SavePanelFn>,
     /// Keeps the undecorated window borderless, so the content and the pointer stay aligned
     /// (Windows custom title bar, #1295). `None` when the window is decorated or the platform
     /// needs no fixing.

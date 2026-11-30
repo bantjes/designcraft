@@ -1731,6 +1731,7 @@ name = "designcraft"
 version = "0.22.0"
 dependencies = [
  "arboard",
+ "block2 0.6.2",
  "craft-window",
  "designcraft-engine",
  "designcraft-ui-egui",
