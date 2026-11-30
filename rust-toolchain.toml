@@ -1,0 +1,5 @@
+# Marian DesignCraft: the Rust the fork was last built and tested with, so a rebuild from the
+# backup uses the same one.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
