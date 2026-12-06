@@ -141,7 +141,7 @@ fn thumb(app: &mut DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Optio
             (r.render(&st.doc, &app.session.cache, &placed, (w, h), view, &o), format!("thumbp{}", id.0))
         }
     };
-    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
+    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &crate::screen_colour::to_screen(&img.pixels));
     let tex = crate::widgets::load_texture(ctx, format!("{name}_{}", h.round()), ci, egui::TextureOptions::LINEAR);
     map.insert(key, (st.revision, r.images_pending().then_some((images, now)), tex.clone()));
     Some(tex)

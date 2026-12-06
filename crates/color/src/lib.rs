@@ -83,6 +83,22 @@ impl Color {
     pub fn out_of_gamut(&self) -> bool {
         cms::active().out_of_gamut(self)
     }
+    /// Marian DesignCraft: this colour in the working RGB space, as pages are drawn and exported
+    /// (see [`cms::Cms::working_rgb`]). The same as [`Color::to_rgb`] while that space is sRGB.
+    pub fn to_working_rgb(&self) -> [f32; 3] {
+        match *self {
+            Color::Rgb { r, g, b } => [r, g, b],
+            Color::Gray { k } => [1.0 - k; 3],
+            _ if cms::rgb_is_srgb() => self.to_rgb(),
+            _ => cms::active().working_rgb(self),
+        }
+    }
+    /// [`Color::to_working_rgb`] as 8-bit RGBA.
+    pub fn to_working_rgba8(&self, alpha: f32) -> [u8; 4] {
+        let [r, g, b] = self.to_working_rgb();
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [q(r), q(g), q(b), q(alpha)]
+    }
     pub fn to_rgba8(&self, alpha: f32) -> [u8; 4] {
         let [r, g, b] = self.to_rgb();
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;

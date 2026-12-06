@@ -359,6 +359,11 @@ fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
     if notes.images > 0 {
         warnings.push(format!("{} embedded image(s) left out (place images with File › Place)", notes.images));
     }
+    let cms = designcraft_color::cms::active();
+    if !cms.rgb_is_srgb() {
+        // SVG colours carry no profile: they keep their values, read in the working space.
+        warnings.push(format!("the SVG's colours have no profile: their values are used as {}, unconverted", cms.settings().rgb));
+    }
     s.edit(|d, sel| {
         let mut known = PasteSwatches::new(d);
         let items = build(d, &mut known, art, layer, shift);

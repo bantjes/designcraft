@@ -256,7 +256,8 @@ fn srgb_table() -> std::sync::Arc<Vec<[f32; 3]>> {
             let cms = designcraft_color::cms::active();
             let step = |i: usize| i as f32 / (N - 1) as f32;
             let t: Vec<[f32; 3]> = (0..N * N * N * N)
-                .map(|i| cms.cmyk_to_srgb([step(i / (N * N * N)), step(i / (N * N) % N), step(i / N % N), step(i % N)], false))
+                // Marian DesignCraft: back to the working RGB space the page is drawn in.
+                .map(|i| cms.working_rgb(&designcraft_color::Color::cmyk(step(i / (N * N * N)), step(i / (N * N) % N), step(i / N % N), step(i % N))))
                 .collect();
             let t = std::sync::Arc::new(t);
             *g = Some((settings, t.clone()));

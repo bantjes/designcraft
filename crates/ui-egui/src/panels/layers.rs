@@ -580,6 +580,10 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             } else if plus.clicked() {
                 let _ = app.run("layer.new", json!({}));
             }
+            // Marian DesignCraft: Duplicate Layer, for the layer being worked on (the copy goes above it).
+            if icons::button(ui, "duplicate", 20.0, false, crate::i18n::tr(&app.ui.language, "Duplicate Layer")).clicked() {
+                let _ = app.run("layer.duplicate", json!({"id": active.0}));
+            }
         });
     });
 }

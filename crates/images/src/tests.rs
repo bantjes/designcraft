@@ -1859,3 +1859,20 @@ fn png_phys_exif_fallback_orientation_swap_and_shared_chunk_limit() {
     past_limit.push(phys);
     assert_eq!(raster_resolution(&png_with_chunks(1, 1, &past_limit)), None);
 }
+
+/// Marian DesignCraft: in an Adobe RGB layout a picture without a profile is said to keep its
+/// values unconverted, and a CMYK picture is said to be converted; in an sRGB layout an SVG is
+/// not worth a word.
+#[test]
+fn incoming_colour_is_named_not_converted_silently() {
+    use designcraft_color::cms::{ADOBE_RGB, Cms, ColorSettings};
+    let adobe = Cms::new(&ColorSettings { rgb: ADOBE_RGB.into(), ..Default::default() }).unwrap();
+    let srgb = Cms::new(&ColorSettings::default()).unwrap();
+    let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([48, 255, 0, 255]));
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let note = colour::incoming_note(&png, &adobe).expect("an untagged picture is named");
+    assert!(note.contains("unconverted"), "{note}");
+    assert!(colour::incoming_note(SVG.as_bytes(), &srgb).is_none());
+    assert!(colour::incoming_note(SVG.as_bytes(), &adobe).is_some());
+}

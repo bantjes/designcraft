@@ -394,7 +394,9 @@ pub(super) fn export_image(s: &mut Session, p: &Value) -> Result<Value> {
         },
         other => return Err(bad(format!("format must be jpeg or tiff, not `{other}`"))),
     };
-    let profile = Profile::parse(&text("profile", "sRGB")?).ok_or_else(|| bad("profile must be sRGB or adobeRGB".into()))?;
+    // Marian DesignCraft: unless asked otherwise, the file is in the working space when it can be.
+    let default_profile = if designcraft_color::cms::active_settings().rgb == designcraft_color::cms::ADOBE_RGB { "adobeRGB" } else { "sRGB" };
+    let profile = Profile::parse(&text("profile", default_profile)?).ok_or_else(|| bad("profile must be sRGB or adobeRGB".into()))?;
     let ppi = num("ppi", 300.0, 1.0, MAX_PPI)?;
     let percent = num("scale", 100.0, 1.0, MAX_SCALE_PERCENT)?;
     let bleed = flag("bleed", false)?;
@@ -428,8 +430,35 @@ pub(super) fn export_image(s: &mut Session, p: &Value) -> Result<Value> {
         .render_page(d, &s.cache, page, scale, bleed, &opts)
         .ok_or_else(|| bad("the image would be too large: lower the resolution or size".into()))?;
     let options = ExportOptions { format, profile, ppi: ppi.round() as u16 };
-    let bytes = designcraft_images::export::encode_page(&img.to_straight(), img.width, img.height, &options).map_err(EngineError::Other)?;
-    let out = json!({"width": img.width, "height": img.height, "ppi": options.ppi, "bytes": bytes.len()});
+    // Marian DesignCraft: the page is drawn in the working RGB space. Adobe RGB (1998) and sRGB
+    // pages are written as drawn when the file is in the same space; another working space goes
+    // through sRGB, and says so.
+    let cms = designcraft_color::cms::active();
+    let working = cms.settings().rgb.clone();
+    let mut straight = img.to_straight();
+    let mut warnings: Vec<String> = Vec::new();
+    let source = match working.as_str() {
+        designcraft_color::cms::SRGB => Profile::Srgb,
+        designcraft_color::cms::ADOBE_RGB => Profile::AdobeRgb,
+        other => {
+            if let Some(lut) = cms.screen_lut() {
+                for px in straight.as_chunks_mut::<4>().0 {
+                    let [r, g, b] = lut.apply8([px[0], px[1], px[2]]);
+                    px[..3].copy_from_slice(&[r, g, b]);
+                }
+            }
+            warnings.push(format!("The document's colours are in {other}; they were converted to write the file."));
+            Profile::Srgb
+        }
+    };
+    if source != profile {
+        warnings.push(format!(
+            "The document's colours are in {working}; they were converted to {} for this file.",
+            if profile == Profile::AdobeRgb { "Adobe RGB (1998)" } else { "sRGB" }
+        ));
+    }
+    let bytes = designcraft_images::export::encode_page_from(&straight, img.width, img.height, source, &options).map_err(EngineError::Other)?;
+    let out = json!({"width": img.width, "height": img.height, "ppi": options.ppi, "bytes": bytes.len(), "warnings": warnings});
     match p.get("path").and_then(Value::as_str) {
         Some(path) => {
             write_file(path, &bytes)?;

@@ -70,7 +70,11 @@ pub fn decode_pixmap_page(bytes: &[u8], page: u32) -> Option<Pixmap> {
         return render_pdf_page(bytes, page as usize, VECTOR_SIDE);
     }
     if designcraft_images::is_svg(bytes) {
-        let (px, w, h) = designcraft_images::render_svg(bytes, VECTOR_SIDE)?;
+        let (mut px, w, h) = designcraft_images::render_svg(bytes, VECTOR_SIDE)?;
+        // SVG colours are sRGB; pages are drawn in the RGB working space.
+        if let Some(lut) = designcraft_color::cms::active().from_srgb_lut() {
+            lut.apply_premul_rgba8(&mut px);
+        }
         return Some(Pixmap::from_parts(premul_pixels(px), w.min(u16::MAX as u32) as u16, h.min(u16::MAX as u32) as u16));
     }
     let img = designcraft_images::decode_rgba(bytes)?;

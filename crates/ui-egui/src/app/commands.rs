@@ -28,6 +28,19 @@ impl DesignApp {
             }
             _ => id,
         };
+        // Marian DesignCraft: Paste puts objects in the centre of the view.
+        if system_clipboard
+            && id == "edit.paste"
+            && !typing
+            && params.get("inPlace").and_then(Value::as_bool) != Some(true)
+            && let Some((spread, at)) = canvas::view_centre(self)
+            && let Ok(spread) = serde_json::to_value(spread)
+            && let Some(p) = params.as_object_mut()
+            && !p.contains_key("at")
+        {
+            p.insert("spread".into(), spread);
+            p.insert("at".into(), json!([at.x, at.y]));
+        }
         // Copied objects paste on the spread in view.
         if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteSvg")
             && let Some(spread) = canvas::current_spread(self)
@@ -75,6 +88,15 @@ impl DesignApp {
                 if let (Some(t), Some(ctx)) = (text, &self.egui_ctx) {
                     ctx.copy_text(t);
                     ctx.request_repaint();
+                }
+            }
+            // Marian DesignCraft: what a paste did to the colours (and anything else left out)
+            // is said, not just done.
+            Ok(v) if system_clipboard && matches!(id, "edit.pasteImage" | "edit.pasteSvg") => {
+                let warnings: Vec<&str> = v.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|w| !w.is_empty()).collect();
+                if !warnings.is_empty() {
+                    self.status(warnings.join("; "));
+                    self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": "Paste Warnings", "message": warnings.join("\n")})));
                 }
             }
             Ok(_) => {}

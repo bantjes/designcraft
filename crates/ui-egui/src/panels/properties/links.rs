@@ -341,7 +341,7 @@ fn proxy_thumb(ctx: &egui::Context, uid: u64, doc: &designcraft_doc::Document, a
                 px.extend_from_slice(c);
             }
         }
-        Some(ctx.load_texture(format!("links-thumb-{asset}"), egui::ColorImage::from_rgba_premultiplied([tw, th], &px), egui::TextureOptions::LINEAR))
+        Some(ctx.load_texture(format!("links-thumb-{asset}"), egui::ColorImage::from_rgba_premultiplied([tw, th], &crate::screen_colour::to_screen(&px)), egui::TextureOptions::LINEAR))
     });
     ctx.data_mut(|d| d.insert_temp(key, tex.clone()));
     tex

@@ -104,6 +104,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // The graphic's natural size: the box in points (the whole page when the box can't be found,
     // and then the document says so).
     let cropped = crop_pdf_from(&mut asset, &bytes);
+    let warnings = colour_warnings(&asset.name, &bytes);
     let pending = give_placed(&mut asset, bytes, file, embed, document.as_deref());
     let (bw, bh) = match cropped {
         Some(size) => size,
@@ -133,7 +134,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if target_frame.is_none() && px.is_none() && py.is_none() && load_cursor_param {
         let r = load_cursor(s, asset, (bw, bh), append)?;
         prepare_placed(s, pending);
-        return Ok(r);
+        return Ok(with_warnings(r, warnings));
     }
     let r = s.edit(|d, sel| {
         let fresh = AssetId(d.alloc());
@@ -200,7 +201,26 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(json!({"id": id.0, "asset": aid.0}))
     })?;
     prepare_placed(s, pending);
-    Ok(r)
+    Ok(with_warnings(r, warnings))
+}
+
+/// Marian DesignCraft: what happens to a placed file's colour, when anything does (see
+/// [`designcraft_images::colour::incoming_note`]), for the result's `warnings`.
+pub(crate) fn colour_warnings(name: &str, bytes: &[u8]) -> Vec<String> {
+    designcraft_images::colour::incoming_note(bytes, &designcraft_color::cms::active()).map(|n| format!("{name}: {n}")).into_iter().collect()
+}
+
+/// `r` with `warnings` added to it (when there are any).
+pub(crate) fn with_warnings(mut r: Value, warnings: Vec<String>) -> Value {
+    if !warnings.is_empty()
+        && let Some(o) = r.as_object_mut()
+    {
+        let all = o.entry("warnings").or_insert_with(|| json!([]));
+        if let Some(a) = all.as_array_mut() {
+            a.extend(warnings.into_iter().map(Value::from));
+        }
+    }
+    r
 }
 
 /// Have the hash and proxy of graphics just placed into the active document made in the
@@ -322,10 +342,11 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             pixels: Some((pw, ph)),
             ..Default::default()
         };
+        let warnings = colour_warnings(&source.name, bytes);
         let pending = source.give(&mut asset, document.as_deref());
         let r = load_cursor(s, asset, natural, append)?;
         prepare_placed(s, pending);
-        return Ok(r);
+        return Ok(with_warnings(r, warnings));
     }
     let sources = p.get("files").and_then(Value::as_array).ok_or_else(|| bad("place.load", "files must be an array"))?;
     if sources.is_empty() || sources.len() > MAX_LOADED_IMAGES {
@@ -334,6 +355,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     check_cursor_room(s, sources.len(), append, "place.load")?;
     let mut images = Vec::with_capacity(sources.len());
     let mut pending = Vec::new();
+    let mut warnings = Vec::new();
     for source in sources {
         let mut source = read_source(source)?;
         source.embed |= embed;
@@ -348,6 +370,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             pixels: Some((pw, ph)),
             ..Default::default()
         };
+        warnings.extend(colour_warnings(&source.name, &source.bytes));
         pending.extend(source.give(&mut asset, document.as_deref()));
         images.push((asset, size));
     }
@@ -367,7 +390,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         s.loaded = s.loaded_queue.pop_front();
     }
     s.set_tool("placeGun");
-    Ok(json!({"remaining": loaded_count(s), "loaded": true}))
+    Ok(with_warnings(json!({"remaining": loaded_count(s), "loaded": true}), warnings))
 }
 
 /// Most images the place cursor holds, and so most one `place.load` takes.

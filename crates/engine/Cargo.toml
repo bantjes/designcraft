@@ -60,6 +60,8 @@ hayro-syntax = "0.7.2"
 hayro-interpret = { version = "0.7.0", default-features = false, features = ["embed-fonts"] }
 hayro-cmap = "0.1"
 kurbo = { workspace = true }
+# Marian DesignCraft: 16-bit Adobe RGB TIFFs with their profile, for tests/adobe_rgb_round_trip.rs.
+tiff = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

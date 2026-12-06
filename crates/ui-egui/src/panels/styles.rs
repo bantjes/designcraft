@@ -46,12 +46,12 @@ fn list(app: &mut DesignApp, ui: &mut egui::Ui, para: bool) {
         if para && n == designcraft_doc::NO_PARA_STYLE {
             continue;
         }
-        style_row(app, ui, para, n, (current.as_deref(), overrides > 0), &groups, &t);
+        style_row(app, ui, para, n, (current.as_deref(), overrides > 0), (&groups, &names), &t);
     }
     for g in &groups {
         egui::CollapsingHeader::new(g.as_str()).id_salt(("style_group", para, g)).default_open(true).show(ui, |ui| {
             for n in names.iter().filter(|n| n.rsplit_once('/').is_some_and(|(x, _)| x == g)) {
-                style_row(app, ui, para, n, (current.as_deref(), overrides > 0), &groups, &t);
+                style_row(app, ui, para, n, (current.as_deref(), overrides > 0), (&groups, &names), &t);
             }
         });
     }
@@ -79,6 +79,15 @@ fn list(app: &mut DesignApp, ui: &mut egui::Ui, para: bool) {
                 let cmd = if para { "style.paragraph.create" } else { "style.character.create" };
                 let base = if para { "Paragraph Style 1" } else { "Character Style 1" };
                 let _ = app.run(cmd, json!({"name": base, "fromSelection": true}));
+            }
+            // Marian DesignCraft: Delete Style: a style dropped here, or the one the text is in.
+            let dragging = egui::DragAndDrop::has_payload_of_type::<StyleDrag>(ui.ctx());
+            let deletable = current.as_deref().filter(|c| !c.starts_with('['));
+            let bin = icons::button(ui, "trash", 20.0, dragging, crate::i18n::tr(&app.ui.language, if para { "Delete Paragraph Style…" } else { "Delete Character Style…" }));
+            let dropped = bin.dnd_release_payload::<StyleDrag>().map(|d| d.1.clone()).filter(|n| !n.starts_with('['));
+            if let Some(n) = dropped.or_else(|| bin.clicked().then(|| deletable.map(str::to_string)).flatten()) {
+                let dialog = if para { "deleteParagraphStyle" } else { "deleteCharacterStyle" };
+                app.ui.dialog = Some(crate::dialogs::Dialog::new(dialog, json!({"name": n})));
             }
             crate::menus::menu_button(ui, "☰", |ui| {
                 let (label, cmd) = if para {
@@ -216,18 +225,41 @@ pub fn object(app: &mut DesignApp, ui: &mut egui::Ui) {
     });
 }
 
-/// One style in the list: click applies (⌥ clears overrides), double-click edits,
-/// right-click: edit, apply, break link, move to group.
+/// Marian DesignCraft: a style being dragged in its panel (paragraph?, name), to reorder or delete it.
+#[derive(Clone)]
+struct StyleDrag(bool, String);
+
+/// One style in the list: click applies (⌥ clears overrides), double-click edits, a drag moves it
+/// in the list, right-click: edit, apply, redefine, break link, move up or down, move to group.
 fn style_row(
     app: &mut DesignApp,
     ui: &mut egui::Ui,
     para: bool,
     n: &str,
     (current, overridden): (Option<&str>, bool),
-    groups: &[String],
+    (groups, order): (&[String], &[String]),
     t: &Tokens,
 ) {
-    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click_and_drag());
+    // Reordering: drag a style onto another to put it before that one.
+    let movable = !n.starts_with('[');
+    if movable {
+        resp.dnd_set_drag_payload(StyleDrag(para, n.to_string()));
+    }
+    if let Some(hover) = resp.dnd_hover_payload::<StyleDrag>()
+        && hover.0 == para
+        && hover.1 != n
+        && movable
+    {
+        ui.painter().hline(row.x_range(), row.top(), egui::Stroke::new(2.0, t.accent));
+    }
+    if let Some(drop) = resp.dnd_release_payload::<StyleDrag>()
+        && drop.0 == para
+        && drop.1 != n
+        && movable
+    {
+        let _ = app.run("style.reorder", json!({"kind": if para { "paragraph" } else { "character" }, "name": drop.1, "before": n}));
+    }
     if current == Some(n) {
         ui.painter().rect_filled(row, 0.0, t.row_selected);
     } else if resp.hovered() {
@@ -269,6 +301,32 @@ fn style_row(
             let command = if para { "style.paragraph.redefine" } else { "style.character.redefine" };
             let _ = app.run(command, json!({"name":n}));
             ui.close();
+        }
+        // Marian DesignCraft: any paragraph style can take on the selected text's formatting.
+        if para
+            && editable
+            && current.is_some_and(|c| c != n)
+            && ui
+                .button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Redefine \"{name}\" from Selection").replace("{name}", label)))
+                .clicked()
+        {
+            let _ = app.run("style.paragraph.redefine", json!({"name": n}));
+            ui.close();
+        }
+        // Marian DesignCraft: Move Up / Move Down, the keyboard's way to reorder.
+        let movable_at = order.iter().position(|x| x == n).filter(|_| movable);
+        if let Some(i) = movable_at {
+            let kind_name = if para { "paragraph" } else { "character" };
+            let up = i.checked_sub(1).and_then(|j| order.get(j)).filter(|x| !x.starts_with('['));
+            if ui.add_enabled(up.is_some(), egui::Button::new(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Move Up")))).clicked() {
+                let _ = app.run("style.reorder", json!({"kind": kind_name, "name": n, "before": up}));
+                ui.close();
+            }
+            let down = order.get(i + 1);
+            if ui.add_enabled(down.is_some(), egui::Button::new(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Move Down")))).clicked() {
+                let _ = app.run("style.reorder", json!({"kind": kind_name, "name": n, "before": order.get(i + 2)}));
+                ui.close();
+            }
         }
         if para
             && ui
@@ -365,7 +423,7 @@ mod tests {
         let mut h = Harness::builder().with_size(vec2(360.0, 240.0)).build_ui_state(
             |ui, app: &mut DesignApp| {
                 let tokens = Tokens::get(ui.ctx());
-                style_row(app, ui, true, "Header", (Some("Header"), true), &[], &tokens);
+                style_row(app, ui, true, "Header", (Some("Header"), true), (&[], &[]), &tokens);
             },
             app,
         );

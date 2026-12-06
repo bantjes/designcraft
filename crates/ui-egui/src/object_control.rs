@@ -44,9 +44,9 @@ fn separator(ui: &mut Ui) {
     ui.painter().line_segment([rect.center_top(), rect.center_bottom()], egui::Stroke::new(1.0, Tokens::get(ui.ctx()).divider));
 }
 
-fn toggle(ui: &mut Ui, group: Rect, x: f32, key: &str, tip: &str) -> bool {
+fn toggle(ui: &mut Ui, group: Rect, x: f32, key: &str, tip: &str, default: bool) -> bool {
     let id = egui::Id::unique(key);
-    let on = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let on = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(default);
     let rect = Rect::from_min_size(group.min + vec2(x, 12.5), vec2(20.0, FIELD_H));
     if properties::place(ui, rect, |ui| widgets::icon_toggle(ui, if on { "link" } else { "link-broken" }, on, tip)).clicked() {
         ui.data_mut(|d| d.insert_temp(id, !on));
@@ -74,7 +74,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
         }
     });
     group(ui, "dimensions", 236.0, |ui, rect| {
-        let constrain = toggle(ui, rect, 216.0, "constrain_wh", &tr("Constrain proportions"));
+        let constrain = toggle(ui, rect, 216.0, "constrain_wh", &tr("Constrain proportions"), false);
         let (fx, fy) = ((reference % 3) as f64 / 2.0, (reference / 3) as f64 / 2.0);
         let values = geometry.map(|r| [r.x0 + r.width() * fx, r.y0 + r.height() * fy, r.width(), r.height()]);
         let mut set = serde_json::Map::new();
@@ -117,7 +117,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
     let transform = if selected { app.session.execute("transform.info", &json!({})).ok() } else { None };
     let get = |key: &str| transform.as_ref().and_then(|v| v.get(key)).and_then(Value::as_f64);
     group(ui, "transform", 214.0, |ui, rect| {
-        let constrain = toggle(ui, rect, 102.0, "ctl_constrain_scale", &tr("Constrain proportions"));
+        let constrain = toggle(ui, rect, 102.0, "ctl_constrain_scale", &tr("Constrain proportions"), true);
         for (row, scale, angle, angle_icon) in [(0, "scaleX", "rotation", "tool-rotate"), (1, "scaleY", "shear", "tool-shear")] {
             icon(ui, rect, 0.0, row, "tool-scale", &tr(if row == 0 { "Scale X Percentage" } else { "Scale Y Percentage" }));
             if let Some(v) = cell(ui, rect, 20.0, row, 78.0, selected, |ui| {

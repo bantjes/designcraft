@@ -15,7 +15,7 @@ mod swatches;
 use color::{apply_color, apply_gradient, has_text_or_selection, sample_color};
 use object::{apply_object, clear_object_overrides, create_object, edit_object};
 use paragraph::{
-    apply_char, apply_para, create_char, create_para, delete_char, delete_para, edit_char, edit_para, export_tag_key, group_styles, redefine,
+    apply_char, apply_para, create_char, create_para, delete_char, delete_para, edit_char, edit_para, export_tag_key, group_styles, redefine, reorder_styles,
 };
 pub(crate) use paragraph::{apply_char_style, apply_para_style, check_grep_styles, grep_style_warnings};
 pub use swatches::parse_color;
@@ -107,7 +107,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Redefine Paragraph Style",
             [],
             None,
-            "{name?} — incorporate the first selected paragraph/character's local formatting into its paragraph style; retain character styles; one undo step",
+            "{name?} — incorporate the first selected paragraph/character's local formatting into its paragraph style; retain character styles; one undo step. With `name` another paragraph style, that style takes on the selected text's whole formatting",
             has_text_or_frames,
             |s, p| redefine(s, p, true)
         ),
@@ -230,6 +230,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{kind?: linear|radial, stops?: [{location: 0–100, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1) | swatch: a color swatch's name (as dropped on the Gradient panel: its color on screen, its inks in print), opacity?: 0–100, midpoint?: 13–87}], reverse?: bool, angle?: degrees, from?: [x,y], to?: [x,y] (spread coords: the Gradient Swatch tool's drag), target?: fill|stroke, ids?} → {swatch, kind, stops: [{location, color, swatch?, opacity, midpoint}]} — edits the fill's (or the stroke's) gradient (an unnamed gradient unless it equals a gradient swatch)",
             super::has_selection,
             apply_gradient
+        ),
+        cmd!(
+            "style.reorder",
+            "Move Style",
+            [],
+            None,
+            "{kind: paragraph|character, name, before?: style name (omitted: to the end)} — the order of styles in the panel; built-in styles stay first",
+            has_doc,
+            reorder_styles
         ),
         cmd!(
             "style.group",

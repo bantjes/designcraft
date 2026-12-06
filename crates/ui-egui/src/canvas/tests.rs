@@ -1137,7 +1137,7 @@ fn pasting_svg_from_another_app_places_editable_paths_in_the_middle_of_the_view(
 }
 
 #[test]
-fn the_paste_in_place_shortcut_pastes_in_place_and_plain_paste_offsets() {
+fn the_paste_in_place_shortcut_pastes_in_place_and_plain_paste_centres_in_the_view() {
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({})).unwrap();
     let id = app.run("frame.create", json!({"rect": [100, 100, 200, 200]})).unwrap()["id"].as_u64().unwrap();
@@ -1159,8 +1159,10 @@ fn the_paste_in_place_shortcut_pastes_in_place_and_plain_paste_offsets() {
     };
     let linux = egui::Modifiers { alt: true, ctrl: true, shift: true, mac_cmd: false, command: true };
     assert_eq!(paste(&mut h, linux), original, "Paste in Place");
+    // Marian DesignCraft: plain Paste puts the copy in the centre of the view, its size unchanged.
     let moved = paste(&mut h, egui::Modifiers::COMMAND);
-    assert!((moved.x0 - original.x0 - 12.0).abs() < 1e-9 && (moved.y0 - original.y0 - 12.0).abs() < 1e-9, "{moved:?}");
+    let (_, centre) = crate::canvas::view_centre(h.state()).expect("a view");
+    assert!((moved.center() - centre).hypot() < 1e-6 && (moved.width() - original.width()).abs() < 1e-9, "{moved:?} around {centre:?}");
     // The modifiers went down in an earlier frame than the paste.
     h.event_modifiers(egui::Event::Paste(clip.clone()), linux);
     h.run_steps(2);

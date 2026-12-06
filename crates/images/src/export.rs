@@ -70,17 +70,25 @@ pub struct ExportOptions {
 /// Encode `rgba` (straight, not premultiplied, sRGB, `width`×`height`) as the file `opts` asks
 /// for. Transparent areas become white, as on paper.
 pub fn encode_page(rgba: &[u8], width: u32, height: u32, opts: &ExportOptions) -> Result<Vec<u8>, String> {
+    encode_page_from(rgba, width, height, Profile::Srgb, opts)
+}
+
+/// Marian DesignCraft: [`encode_page`] for pixels in `source` (the working space the page was
+/// drawn in). Pixels already in the profile asked for are written unchanged, value for value.
+pub fn encode_page_from(rgba: &[u8], width: u32, height: u32, source: Profile, opts: &ExportOptions) -> Result<Vec<u8>, String> {
     let n = (width as usize).checked_mul(height as usize).ok_or("the image is too large")?;
     if width == 0 || height == 0 || rgba.len() < n.saturating_mul(4) {
         return Err(format!("{width}×{height} image: not enough pixels"));
     }
     let mut rgb = flatten_on_white(rgba.get(..n * 4).unwrap_or_default());
+    match (source, opts.profile) {
+        (Profile::Srgb, Profile::AdobeRgb) => srgb_to_adobe_rgb(&mut rgb),
+        (Profile::AdobeRgb, Profile::Srgb) => adobe_rgb_to_srgb(&mut rgb),
+        _ => {}
+    }
     let icc: Vec<u8> = match opts.profile {
         Profile::Srgb => SRGB_ICC.to_vec(),
-        Profile::AdobeRgb => {
-            srgb_to_adobe_rgb(&mut rgb);
-            adobe_rgb_icc()
-        }
+        Profile::AdobeRgb => adobe_rgb_icc(),
     };
     match opts.format {
         Format::Jpeg { quality } => jpeg(&rgb, width, height, quality.clamp(1, 100), opts.ppi, icc),
@@ -124,6 +132,39 @@ fn srgb_to_adobe_rgb(rgb: &mut [u8]) {
             *out = enc(row[0] * l[0] + row[1] * l[1] + row[2] * l[2]);
         }
     }
+}
+
+/// Linear Adobe RGB (1998) → linear sRGB: the inverse of [`SRGB_TO_ADOBE`]. Colours outside
+/// sRGB are clipped (only when sRGB is asked for).
+fn adobe_rgb_to_srgb(rgb: &mut [u8]) {
+    let m = invert3(SRGB_TO_ADOBE);
+    let decode: Vec<f32> = (0..256u16).map(|v| (f32::from(v) / 255.0).powf(ADOBE_GAMMA)).collect();
+    let encode: Vec<u8> = (0..=ENCODE_STEPS)
+        .map(|i| {
+            let c = i as f32 / ENCODE_STEPS as f32;
+            let v = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+            (v * 255.0).round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    let lin = |v: u8| decode.get(usize::from(v)).copied().unwrap_or(0.0);
+    let enc = |v: f32| encode.get((v.clamp(0.0, 1.0) * ENCODE_STEPS as f32).round() as usize).copied().unwrap_or(255);
+    for px in rgb.as_chunks_mut::<3>().0 {
+        let l = [lin(px[0]), lin(px[1]), lin(px[2])];
+        for (out, row) in px.iter_mut().zip(m) {
+            *out = enc(row[0] * l[0] + row[1] * l[1] + row[2] * l[2]);
+        }
+    }
+}
+
+fn invert3(m: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    let [[a, b, c], [d, e, f], [g, h, i]] = m;
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    let k = if det.abs() > f32::EPSILON { 1.0 / det } else { 0.0 };
+    [
+        [(e * i - f * h) * k, (c * h - b * i) * k, (b * f - c * e) * k],
+        [(f * g - d * i) * k, (a * i - c * g) * k, (c * d - a * f) * k],
+        [(d * h - e * g) * k, (b * g - a * h) * k, (a * e - b * d) * k],
+    ]
 }
 
 fn jpeg(rgb: &[u8], width: u32, height: u32, quality: u8, ppi: u16, icc: Vec<u8>) -> Result<Vec<u8>, String> {

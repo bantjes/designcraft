@@ -11,6 +11,8 @@ pub const APP_NAME: &str = "Marian DesignCraft";
 
 pub mod about;
 pub mod canvas;
+/// Marian DesignCraft: working-space pages shown in sRGB.
+pub mod screen_colour;
 pub mod channel;
 pub mod chrome;
 pub mod closet;

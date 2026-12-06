@@ -224,10 +224,13 @@ pub(super) fn redefine(s: &mut Session, p: &Value, paragraph: bool) -> Result<Va
     let cf = crate::cmd::text::effective_char_format(s, target)?;
     let selected = if paragraph { &pf.style } else { &cf.style };
     let name = str_param(p, "name").unwrap_or(selected).to_string();
-    if name != *selected || name == if paragraph { designcraft_doc::NO_PARA_STYLE } else { designcraft_doc::NO_CHAR_STYLE } {
+    // Marian DesignCraft: a paragraph style can take on the selected text's formatting whatever
+    // style that text is in (its own style's paragraphs are left as they are).
+    let other = paragraph && name != *selected && name != designcraft_doc::NO_PARA_STYLE && state.doc.styles.para(&name).is_some();
+    if (name != *selected && !other) || name == if paragraph { designcraft_doc::NO_PARA_STYLE } else { designcraft_doc::NO_CHAR_STYLE } {
         return Err(bad(command, "select text using the named style; the no-style entry cannot be redefined"));
     }
-    let (base_para, base_chars) = state.doc.styles.resolve_para_style(&pf.style);
+    let (base_para, base_chars) = state.doc.styles.resolve_para_style(&name);
     let (resolved_para, paragraph_chars) = state.doc.styles.resolve_para(pf);
     let para_changes = base_para.delta(&resolved_para);
     let mut current = if paragraph {
@@ -792,6 +795,44 @@ fn rename_char_refs(p: &mut ParaAttrs, from: &str, to: &str) {
             *n = to.to_string();
         }
     }
+}
+
+/// Marian DesignCraft: `style.reorder` — a style moved in the list, before `before` or to the end.
+/// The built-in (bracketed) styles stay where they are, first.
+pub(super) fn reorder_styles(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "style.reorder";
+    let para = match str_param(p, "kind").unwrap_or("paragraph") {
+        "paragraph" => true,
+        "character" => false,
+        k => return Err(bad(ID, format!("unknown kind `{k}`"))),
+    };
+    let name = str_param(p, "name").ok_or_else(|| bad(ID, "missing name"))?.to_string();
+    let before = str_param(p, "before").map(str::to_string);
+    if name.starts_with('[') || before.as_deref().is_some_and(|b| b.starts_with('[')) {
+        return Err(bad(ID, "the built-in styles stay first"));
+    }
+    if before.as_deref() == Some(name.as_str()) {
+        return Ok(json!({"moved": false}));
+    }
+    fn reorder<T>(list: &mut Vec<T>, of: impl Fn(&T) -> &str, name: &str, before: Option<&str>) -> Result<()> {
+        let from = list.iter().position(|x| of(x) == name).ok_or_else(|| bad(ID, format!("no style `{name}`")))?;
+        let item = list.remove(from);
+        let to = match before {
+            Some(b) => list.iter().position(|x| of(x) == b).ok_or_else(|| bad(ID, format!("no style `{b}`")))?,
+            None => list.len(),
+        };
+        list.insert(to, item);
+        Ok(())
+    }
+    s.edit(|d, _| {
+        let styles = d.styles_mut();
+        if para {
+            reorder(&mut styles.paragraph, |x| x.name.as_str(), &name, before.as_deref())?;
+        } else {
+            reorder(&mut styles.character, |x| x.name.as_str(), &name, before.as_deref())?;
+        }
+        Ok(json!({"moved": true}))
+    })
 }
 
 pub(super) fn group_styles(s: &mut Session, p: &Value) -> Result<Value> {

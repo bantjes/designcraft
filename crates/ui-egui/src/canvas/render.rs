@@ -325,7 +325,7 @@ fn patch_texture(app: &mut DesignApp, layout: &CanvasLayout, ppp: f64, doc_key: 
     // Proof Colors as for a full upload: the repainted region (and the highlight's copy of it)
     // showed the unproofed colours until the next full render.
     screen_post(app, &mut img);
-    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
+    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &crate::screen_colour::to_screen(&img.pixels));
     if let Some(tex) = app.canvas.texture.as_mut() {
         tex.set_partial([x0 as usize, y0 as usize], ci, egui::TextureOptions::LINEAR);
     }
@@ -368,7 +368,7 @@ fn screen_post(app: &DesignApp, img: &mut designcraft_render::Rendered) {
 
 fn upload(app: &mut DesignApp, ctx: &egui::Context, mut img: designcraft_render::Rendered) {
     screen_post(app, &mut img);
-    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
+    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &crate::screen_colour::to_screen(&img.pixels));
     let ci = crate::widgets::fit_texture(ci, ctx.input(|i| i.max_texture_side));
     match &mut app.canvas.texture {
         Some(tex) => tex.set(ci, egui::TextureOptions::LINEAR),

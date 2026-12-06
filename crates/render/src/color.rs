@@ -18,7 +18,11 @@ pub(crate) fn cmyk_table() -> std::sync::Arc<Vec<[f32; 4]>> {
             let cms = designcraft_color::cms::active();
             let step = |i: usize| i as f32 / (N - 1) as f32;
             let t: Vec<[f32; 4]> = (0..N * N * N)
-                .map(|i| cms.srgb_to_cmyk([step(i / (N * N)), step(i / N % N), step(i % N)], designcraft_color::cms::Intent::RelativeColorimetric))
+                // Marian DesignCraft: the drawn pixels are working RGB.
+                .map(|i| {
+                    let c = designcraft_color::Color::rgb(step(i / (N * N)), step(i / N % N), step(i % N));
+                    cms.to_cmyk(&c, designcraft_color::cms::Intent::RelativeColorimetric)
+                })
                 .collect();
             let t = std::sync::Arc::new(t);
             *g = Some((settings, t.clone()));
@@ -260,7 +264,9 @@ pub fn color_of(c: &designcraft_color::Color, alpha: f32) -> peniko::Color {
     {
         return peniko::Color::from_rgba8(0, 0, 0, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8);
     }
-    let [r, g, b, a] = c.to_rgba8(alpha);
+    // Marian DesignCraft: pages are drawn in the working RGB space, so its values reach exports
+    // unconverted (the screen converts to sRGB as it shows them).
+    let [r, g, b, a] = c.to_working_rgba8(alpha);
     peniko::Color::from_rgba8(r, g, b, a)
 }
 

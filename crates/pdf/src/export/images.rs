@@ -33,6 +33,17 @@ pub(super) struct ConstantImageHasher;
 /// The sRGB profile (ICC v2.1) that untagged RGB images carry in PDF/X-4.
 pub(crate) static SRGB_ICC: &[u8] = include_bytes!("../../../../assets/icc/sRGB-v2-magic.icc");
 
+/// Marian DesignCraft: the profile of decoded RGB pixels, which are in the RGB working space:
+/// Adobe RGB (1998) when that is it, else sRGB.
+pub(crate) fn working_icc() -> &'static [u8] {
+    static ADOBE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if designcraft_color::cms::active_settings().rgb == designcraft_color::cms::ADOBE_RGB {
+        ADOBE.get_or_init(designcraft_images::export::adobe_rgb_icc)
+    } else {
+        SRGB_ICC
+    }
+}
+
 /// How raster images are written for the export's standard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RasterMode {
@@ -77,7 +88,7 @@ pub(super) fn jpeg(data: krilla::Data, icc: impl FnOnce() -> Option<Vec<u8>>, mo
     }
     let icc: krilla::Data = match icc() {
         Some(own) => own.into(),
-        None => SRGB_ICC.into(),
+        None => working_icc().into(),
     };
     Image::from_jpeg_with_icc(data, Some(icc), mode.interpolate).ok()
 }

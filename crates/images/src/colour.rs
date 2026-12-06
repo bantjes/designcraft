@@ -40,11 +40,20 @@ pub enum Pixels {
 pub struct DisplayColour {
     working_cmyk: Option<Arc<Profile>>,
     options: TransformOptions,
+    /// Marian DesignCraft: the space pixels are converted to: the working RGB space pages are
+    /// drawn in (`None`: sRGB). A picture already in it keeps its values exactly.
+    working_rgb: Option<Arc<Profile>>,
 }
 
 impl DisplayColour {
     pub fn new(working_cmyk: Option<Arc<Profile>>, options: TransformOptions) -> Self {
-        Self { working_cmyk, options }
+        Self { working_cmyk, options, working_rgb: None }
+    }
+
+    /// Marian DesignCraft: convert into `working_rgb` (`None`: sRGB) instead of sRGB.
+    pub fn into_working(mut self, working_rgb: Option<Arc<Profile>>) -> Self {
+        self.working_rgb = working_rgb;
+        self
     }
 
     /// The active colour settings (Edit → Color Settings): working CMYK space, intent and black
@@ -56,13 +65,15 @@ impl DisplayColour {
     pub fn of(cms: &Cms) -> Self {
         let s = cms.settings();
         Self::new(cms.cmyk_icc_profile(), TransformOptions { intent: s.intent.into(), bpc: s.bpc, ..TransformOptions::default() })
+            .into_working(cms.rgb_icc_profile())
     }
 }
 
 /// Straight RGBA8 in display sRGB. `None` only when a CMYK raster's buffers don't match its size
 /// or the output can't be allocated.
 pub fn to_display_rgba(px: Pixels, embedded_icc: Option<&[u8]>, display: &DisplayColour) -> Option<RgbaImage> {
-    let own = |space| embedded_icc.and_then(|icc| to_srgb(&parse(icc, space)?, display.options));
+    let target = display.working_rgb.as_deref();
+    let own = |space| embedded_icc.and_then(|icc| to_srgb(&parse(icc, space)?, target, display.options));
     match px {
         Pixels::Rgb(mut img) => {
             if let Some(x) = own(ColorSpace::Rgb)
@@ -81,7 +92,7 @@ pub fn to_display_rgba(px: Pixels, embedded_icc: Option<&[u8]>, display: &Displa
             Some(img)
         }
         Pixels::Cmyk(raster) => {
-            let xf = own(ColorSpace::Cmyk).or_else(|| to_srgb(display.working_cmyk.as_deref()?, display.options));
+            let xf = own(ColorSpace::Cmyk).or_else(|| to_srgb(display.working_cmyk.as_deref()?, target, display.options));
             cmyk(&raster, xf.as_deref())
         }
     }
@@ -105,10 +116,10 @@ fn parse(icc: &[u8], pixels: ColorSpace) -> Option<Profile> {
     }
 }
 
-/// A transform from `src` to display sRGB, reusing one built earlier for the same profiles and
-/// options (CMYK transforms build a large table).
-fn to_srgb(src: &Profile, options: TransformOptions) -> Option<Arc<Transform>> {
-    match craft_cms::cached(src, Builtin::Srgb.profile(), options) {
+/// A transform from `src` to `target` (display sRGB when `None`), reusing one built earlier for
+/// the same profiles and options (CMYK transforms build a large table).
+fn to_srgb(src: &Profile, target: Option<&Profile>, options: TransformOptions) -> Option<Arc<Transform>> {
+    match craft_cms::cached(src, target.unwrap_or(Builtin::Srgb.profile()), options) {
         Ok(x) if x.inputs() == src.channels() && x.outputs() == 3 => Some(x),
         Ok(_) => {
             log::warn!("image ICC profile to sRGB: unexpected channel counts; profile ignored");
@@ -191,3 +202,45 @@ fn cmyk(r: &CmykRaster, x: Option<&Transform>) -> Option<RgbaImage> {
 
 #[cfg(test)]
 mod tests;
+
+/// Marian DesignCraft: what happens to the colour of a file placed into a layout drawn in the
+/// working RGB space: `None` when its values are kept exactly (an RGB picture whose profile is the
+/// working space, or a grey one), else a sentence for the user naming the conversion, or, for a
+/// picture without a profile, that its values are used unconverted. Nothing is converted silently.
+pub fn incoming_note(bytes: &[u8], cms: &Cms) -> Option<String> {
+    let working = cms.settings().rgb.clone();
+    if crate::is_pdf(bytes) {
+        return (!cms.rgb_is_srgb()).then(|| format!("PDF pages are drawn in sRGB and converted to {working}: colours outside sRGB are clipped"));
+    }
+    if crate::is_svg(bytes) {
+        return (!cms.rgb_is_srgb()).then(|| format!("SVG colours are sRGB: converted to {working}"));
+    }
+    if crate::is_eps(bytes) {
+        return None;
+    }
+    let info = craft_image_codecs::inspect_raster(bytes).ok().flatten();
+    let cmyk = info.as_ref().is_some_and(|i| matches!(i.color_type, craft_image_codecs::RasterColorType::Cmyk | craft_image_codecs::RasterColorType::CmykAlpha))
+        || crate::is_cmyk_tiff(bytes);
+    let gray = info.as_ref().is_some_and(|i| {
+        matches!(i.color_type, craft_image_codecs::RasterColorType::Gray | craft_image_codecs::RasterColorType::GrayAlpha | craft_image_codecs::RasterColorType::Bitmap)
+    });
+    let profile = crate::embedded_icc(bytes).and_then(|icc| Profile::parse(&icc).ok().filter(|_| icc.len() <= MAX_ICC_BYTES));
+    let name = |p: &Profile| if p.description.trim().is_empty() { "its embedded profile".to_string() } else { format!("“{}”", p.description.trim()) };
+    match profile {
+        Some(p) if p.color_space == ColorSpace::Cmyk => Some(format!("CMYK picture ({}): shown converted to {working}", name(&p))),
+        Some(p) if p.color_space == ColorSpace::Gray => None,
+        Some(p) if p.color_space == ColorSpace::Rgb => {
+            let target = cms.rgb_icc_profile();
+            let opts = TransformOptions { intent: cms.settings().intent.into(), bpc: cms.settings().bpc, ..TransformOptions::default() };
+            match to_srgb(&p, target.as_deref(), opts) {
+                Some(x) if keeps_rgb(&x) => None,
+                Some(_) => Some(format!("picture in {}, not {working}: its colours are converted", name(&p))),
+                None => Some(format!("picture's profile {} can't be used: its values are used as {working}, unconverted", name(&p))),
+            }
+        }
+        Some(p) => Some(format!("picture's profile {} doesn't match its pixels: ignored", name(&p))),
+        None if cmyk => Some(format!("CMYK picture without a profile: shown through the working CMYK space, converted to {working}")),
+        None if gray || cms.rgb_is_srgb() => None,
+        None => Some(format!("picture has no colour profile: its values are used as {working}, unconverted")),
+    }
+}

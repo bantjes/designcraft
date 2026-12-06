@@ -517,7 +517,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste",
             ["Edit"],
             Some("Cmd+V"),
-            "{inPlace?: bool, spread?: index (0), text?: the system clipboard's text (pastes it unless it is what was copied here; with no insertion point it becomes a new text frame), at?: [x, y] (spread coords: the new text frame's centre)}",
+            "{inPlace?: bool, spread?: index (0), text?: the system clipboard's text (pastes it unless it is what was copied here; with no insertion point it becomes a new text frame), at?: [x, y] (spread coords: the centre of the pasted objects or new text frame)}",
             // The system clipboard may hold text from another app, so Paste is always available.
             has_doc,
             |s, p| {
@@ -548,10 +548,19 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                 }
                 let ids: Vec<ItemId> = clip.spreads.first().map(|sp| sp.items.iter().map(|i| i.id).collect()).unwrap_or_default();
+                // Marian DesignCraft: with `at` (the centre of the view), the objects are pasted
+                // centred there, not 12 points off where they were copied.
+                let in_place = bool_or(p, "inPlace", false);
+                let at = super::point_param(p, "at").filter(|a| !in_place && a.x.is_finite() && a.y.is_finite());
+                let copied = clip.spreads.first().and_then(|sp| sp.items.iter().map(|i| i.bounds()).reduce(|a, b| a.union(b)));
                 s.edit(|d, sel| {
                     // The same place on another spread is the same distance from its spine or left edge.
                     let dx = d.spread(to).map_or(0.0, |sp| paste_origin(sp) - from);
-                    let new = super::object::duplicate_from(d, &clip, &ids, to, designcraft_geom::Vec2::new(dx + off, off))?;
+                    let shift = match (at, copied) {
+                        (Some(at), Some(b)) => designcraft_geom::Vec2::new(at.x - b.center().x, at.y - b.center().y),
+                        _ => designcraft_geom::Vec2::new(dx + off, off),
+                    };
+                    let new = super::object::duplicate_from(d, &clip, &ids, to, shift)?;
                     *sel = Selection::items(new.clone());
                     Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
                 })

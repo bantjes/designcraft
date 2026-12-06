@@ -152,6 +152,13 @@ fn marian_setup(ui: &mut UiState) {
     if ui.marian_setup < 5 {
         ui.units = designcraft_geom::Unit::Inches;
     }
+    // Set-up 6: print files stay in Adobe RGB (1998), from the files placed to the files exported.
+    if ui.marian_setup < 6 {
+        let mut cs = ui.color_settings.clone().unwrap_or_default();
+        cs.rgb = designcraft_color::cms::ADOBE_RGB.into();
+        ui.color_settings = Some(cs);
+        ui.export_image.adobe_rgb = true;
+    }
     ui.marian_setup = crate::state::MARIAN_SETUP;
 }
 

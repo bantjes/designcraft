@@ -531,3 +531,29 @@ fn add_to_swatches_renames_the_colour_in_text_cells_and_notes() {
     assert_eq!(st.endnotes[0].text.chars[0].format.over.underline_color.as_deref(), Some("Sand"));
     d.check().unwrap();
 }
+
+/// Marian DesignCraft: paragraph styles can be put in another order (the built-in ones stay
+/// first), and a style can take on the formatting of text that is in another style.
+#[test]
+fn paragraph_styles_reorder_and_take_on_other_text() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("style.paragraph.create", &json!({"name": "Head"})).unwrap();
+    s.execute("style.paragraph.create", &json!({"name": "Body"})).unwrap();
+    let order = |s: &Session| s.doc().unwrap().doc.styles.paragraph.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    let pos = |s: &Session, n: &str| order(s).iter().position(|x| x == n).unwrap();
+    assert!(pos(&s, "Head") < pos(&s, "Body"));
+    s.execute("style.reorder", &json!({"kind": "paragraph", "name": "Body", "before": "Head"})).unwrap();
+    assert!(pos(&s, "Body") < pos(&s, "Head"), "{:?}", order(&s));
+    assert!(s.execute("style.reorder", &json!({"kind": "paragraph", "name": "Body", "before": "[Basic Paragraph]"})).is_err());
+
+    let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Hi"})).unwrap();
+    let sid = r["story"].as_u64().unwrap();
+    s.execute("text.select", &json!({"story": sid, "anchor": 0, "focus": 2})).unwrap();
+    s.execute("style.paragraph.apply", &json!({"name": "Body"})).unwrap();
+    s.execute("type.char", &json!({"size": 31})).unwrap();
+    s.execute("style.paragraph.redefine", &json!({"name": "Head"})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    assert_eq!(d.styles.resolve_para_style("Head").1.size, 31.0, "Head takes on the selected text's size");
+    assert_ne!(d.styles.resolve_para_style("Body").1.size, 31.0, "the text's own style is left alone");
+}

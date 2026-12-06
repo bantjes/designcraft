@@ -765,12 +765,15 @@ pub fn specs() -> Vec<CommandSpec> {
         }),
         cmd!("layer.new", "New Layer…", [], None, "{name?}", has_doc, |s, p| {
             let name = str_param(p, "name").map(str::to_string);
+            let active = s.doc()?.active_layer;
             let r = s.edit(|d, _| {
                 let id = LayerId(d.alloc());
                 let n = d.layers.len();
                 let name = name.clone().unwrap_or_else(|| format!("Layer {}", n + 1));
+                // Marian DesignCraft: above the layer being worked on (the top one is first).
+                let at = d.layers.iter().position(|l| l.id == active).unwrap_or(0);
                 d.layers.insert(
-                    0,
+                    at,
                     Layer {
                         id,
                         name,

@@ -85,3 +85,31 @@ porting.
   (`data-vc-kind="layer"`) is unwrapped, its groups and outlined type stay whole.
 - Direct Selection reaches objects and points inside groups; the Type tool turns a click inside an
   unfilled closed shape (also inside a group) into a text frame.
+- Paste (copied objects, text from other apps, pictures, SVG) lands in the centre of the view.
+
+## Colour: print files stay in Adobe RGB (1998) (set-up 6, 6 Dec 2026)
+- The RGB working space is Adobe RGB (1998) (`MARIAN_SETUP` 6 sets it, keeping the CMYK space);
+  Export Page as TIFF/JPEG defaults to Adobe RGB.
+- Pages are drawn in the working space, not display sRGB: an Adobe RGB picture keeps its values
+  exactly, and an export to Adobe RGB writes them unconverted (no sRGB step, no clipping). The
+  screen alone converts, as pixels become textures (`ui-egui/src/screen_colour.rs`,
+  `Cms::screen_lut`).
+- Nothing is converted silently: placing or pasting a file whose colour isn't the working space
+  says what happens (`designcraft_images::colour::incoming_note`, the `warnings` of `file.place`,
+  `place.load`, `edit.pasteImage`, `edit.pasteSvg`): an untagged picture keeps its values as Adobe
+  RGB; another profile, CMYK, PDF pages (drawn in sRGB) and SVG files are converted, and named.
+- Test: `cargo test -p designcraft-engine --test adobe_rgb_round_trip` (place, save, reopen, export
+  TIFF; every colour square unchanged). `MARIAN_SQUARES_TIF=<file>` runs it on a real file.
+- PDF export: pictures carry the Adobe RGB (1998) profile (ICCBased), in every PDF, not only PDF/X.
+  Not yet: vector fills and strokes are still written as untagged DeviceRGB (their values are
+  unchanged, but no profile says they are Adobe RGB), and there is no RGB output intent.
+
+## Layers and styles
+- New Layer goes above the layer being worked on. Duplicate Layer has its own button beside New
+  Layer (the copy goes above).
+- Scale fields in the Control bar are linked (constrain proportions) by default.
+- Direct Selection: pressing on an edge of a frame or path selects both its end points, so a drag
+  moves the whole edge.
+- Paragraph Styles: drag a style to reorder it (or right-click › Move Up / Move Down,
+  `style.reorder`); right-click › Redefine "X" from Selection gives any style the selected text's
+  formatting; the bin deletes the style the text is in, or one dropped on it.

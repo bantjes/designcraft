@@ -90,7 +90,9 @@ pub enum ScreenMode {
 /// 4 (2026-11-15): the iconic column is at the window's edge, outside the Layers column, and
 /// holds the type panels again (no reset for that: she had moved them there herself).
 /// 5 (2026-11-29): inches with no document open; the panel layout stays as she left it.
-pub const MARIAN_SETUP: u32 = 5;
+/// 6 (2026-12-06): Adobe RGB (1998) is the RGB working space, so pages are drawn and exported in
+/// it, and Export Page as TIFF or JPEG starts on Adobe RGB (1998).
+pub const MARIAN_SETUP: u32 = 6;
 
 /// A saved workspace: which bars show and where the panels are.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -483,7 +485,8 @@ impl Default for UiState {
             hidden_menu_items: Vec::new(),
             closet: Default::default(),
             closet_open: false,
-            export_image: Default::default(),
+            // Marian DesignCraft: Adobe RGB (1998) files (set-up 6).
+            export_image: crate::export_image::ExportImageSettings { adobe_rgb: crate::closet::sorted(), ..Default::default() },
             export_image_open: false,
             export_image_page: 0,
             export_choice: "pdf".into(),
@@ -507,7 +510,13 @@ impl Default for UiState {
             pages_selected_parent: None,
             pages_selected: (0, Vec::new(), None),
             pages_panel: Default::default(),
-            color_settings: None,
+            // Marian DesignCraft: Adobe RGB (1998) working space (set-up 6). Not in unit tests: the
+            // first frame makes these settings process-wide, which would leak into other tests
+            // (the engine's adobe_rgb_round_trip test covers Adobe RGB on its own).
+            color_settings: (crate::closet::sorted() && !cfg!(test)).then(|| designcraft_color::cms::ColorSettings {
+                rgb: designcraft_color::cms::ADOBE_RGB.into(),
+                ..Default::default()
+            }),
             color_profiles: Vec::new(),
             proof_colors: false,
             proof_setup: Default::default(),

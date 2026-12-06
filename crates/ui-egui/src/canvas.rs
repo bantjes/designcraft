@@ -486,7 +486,7 @@ pub(super) fn proxy_texture(
     if pw == 0 || ph == 0 {
         return None;
     }
-    let ci = egui::ColorImage::from_rgba_premultiplied([pw, ph], pm.data_as_u8_slice());
+    let ci = egui::ColorImage::from_rgba_premultiplied([pw, ph], &crate::screen_colour::to_screen(pm.data_as_u8_slice()));
     let max = ctx.input(|i| i.max_texture_side).min(max_side);
     let t = ctx.load_texture(name, crate::widgets::fit_texture(ci, max), egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(key, (t.clone(), (!ready).then_some(shown))));

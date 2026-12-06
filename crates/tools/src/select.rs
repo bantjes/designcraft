@@ -190,6 +190,30 @@ pub fn anchor_at_in(cx: &ToolContext, ids: &[designcraft_doc::ItemId], p: Point)
     None
 }
 
+/// Marian DesignCraft: the segment of a path (a selected one first, else the one under the
+/// pointer) within 5 screen pixels of canvas point `p`: (item, subpath, start anchor, end anchor).
+fn segment_ends_at(cx: &ToolContext, p: Point) -> Option<(ItemId, usize, usize, usize)> {
+    let mut ids = cx.selection.items.clone();
+    if let Some((_, hit)) = cx.hit_leaf(p)
+        && !ids.contains(&hit)
+    {
+        ids.push(hit);
+    }
+    ids.into_iter().find_map(|id| {
+        let (it, xf) = (cx.doc.item(id)?, cx.item_canvas_xf(id)?);
+        if it.locked {
+            return None;
+        }
+        let m = xf * it.xf;
+        let inner = m.inverse() * p;
+        let scale = m.inverse().determinant().abs().sqrt();
+        let (si, seg, _, _, d) = it.path.nearest(inner)?;
+        let sp = it.path.subpaths.get(si)?;
+        let n = sp.anchors.len();
+        (d <= cx.tol(5.0) * scale && n >= 2).then(|| (id, si, seg, (seg + 1) % n))
+    })
+}
+
 /// Spread holding the anchor, and the anchor in that spread's coordinates.
 fn anchor_spread_point(cx: &ToolContext, id: u64, si: usize, ai: usize) -> Option<(SpreadRef, Point)> {
     let item_id = ItemId(id);
@@ -925,6 +949,17 @@ impl SelectionTool {
             let at = anchor_spread_point(cx, id, si, ai);
             self.drag = Drag::Anchor { id, si, ai, handle: None, start: p, at, others: vec![] };
             return vec![Action::Exec("selection.set".into(), json!({"ids": [id], "content": false})), Action::Begin("Move Anchor".into())];
+        }
+        // Marian DesignCraft: the Direct Selection tool pressed on an edge (a segment) of a path
+        // selects both its end points, so a drag moves the whole edge.
+        if self.direct
+            && !ev.mods.shift
+            && let Some((id, si, a, b)) = segment_ends_at(cx, p)
+        {
+            let at = anchor_spread_point(cx, id.0, si, a);
+            let points = [(id, si, a), (id, si, b)];
+            self.drag = Drag::Anchor { id: id.0, si, ai: a, handle: None, start: p, at, others: vec![(id.0, si, b)] };
+            return vec![Action::Exec("selection.set".into(), anchor_selection(cx, &points, false)), Action::Begin("Move Segment".into())];
         }
         // A selected placed graphic's own handles resize it inside its frame (the
         // frame's anchors, under Direct Selection, come first).

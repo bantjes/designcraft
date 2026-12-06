@@ -521,10 +521,19 @@ impl DesignApp {
                 self.status(format!("{file}: {}", warnings.join("; ")));
                 // Find Font, offered for the document's missing fonts, stays up: the status line
                 // keeps the warnings.
+                // Marian DesignCraft: the files of one drop add to the warnings already shown.
+                let mut lines = lines;
+                let mut message = warnings.join("\n");
+                if let Some(open) = self.ui.dialog.as_ref().filter(|d| d.id == "alert" && d.fields.get("title").and_then(Value::as_str) == Some("Import Warnings")) {
+                    let earlier = open.fields.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
+                    let earlier_text = open.fields.get("message").and_then(Value::as_str).unwrap_or_default().to_string();
+                    lines = earlier.into_iter().chain(lines).collect();
+                    message = format!("{earlier_text}\n{message}");
+                }
                 if self.ui.dialog.as_ref().is_none_or(|d| d.id != "findFont") {
                     self.ui.dialog = Some(dialogs::Dialog::new(
                         "alert",
-                        json!({"title": "Import Warnings", "file": file, "message": warnings.join("\n"), "lines": lines}),
+                        json!({"title": "Import Warnings", "file": file, "message": message, "lines": lines}),
                     ));
                 }
             }

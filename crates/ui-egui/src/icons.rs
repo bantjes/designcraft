@@ -386,6 +386,11 @@ fn paint_panels(pen: &mut Pen, name: &str) -> bool {
             pen.line(&[(10.0, 12.5), (8.5, 11.0)]);
             pen.line(&[(10.0, 12.5), (11.5, 11.0)]);
         }
+        // Marian DesignCraft: Duplicate Layer, a sheet with a copy behind it.
+        "duplicate" => {
+            pen.rect(7.0, 3.0, 17.0, 13.0);
+            pen.line(&[(13.0, 16.0), (13.0, 17.0), (3.0, 17.0), (3.0, 7.0), (4.0, 7.0)]);
+        }
         "panel-transform" => {
             pen.rect(4.0, 4.0, 16.0, 16.0);
             for (x, y) in [(4.0, 4.0), (16.0, 4.0), (4.0, 16.0), (16.0, 16.0), (10.0, 10.0)] {

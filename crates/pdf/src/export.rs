@@ -42,6 +42,7 @@ pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path}
 use graphics::CoverageImage;
 #[cfg(test)]
 use images::ConstantImageHasher;
+#[cfg(test)]
 pub(crate) use images::SRGB_ICC;
 use images::{CmykImage, GreyImage, ImageContentCache, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
 pub(crate) use metadata::civil;
@@ -160,7 +161,9 @@ impl krilla::image::CustomImage for CoverageImage {
 
 impl RasterMode {
     fn for_standard(standard: Standard) -> Self {
-        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() }
+        // Marian DesignCraft: outside sRGB, pictures carry the working space's profile in every
+        // PDF, or a viewer would read their Adobe RGB values as sRGB.
+        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() || !designcraft_color::cms::active().rgb_is_srgb() }
     }
 }
 
@@ -193,7 +196,7 @@ impl krilla::image::CustomImage for SrgbImage {
         self.size
     }
     fn icc_profile(&self) -> Option<&[u8]> {
-        Some(SRGB_ICC)
+        Some(images::working_icc())
     }
     fn color_space(&self) -> krilla::image::ImageColorspace {
         krilla::image::ImageColorspace::Rgb

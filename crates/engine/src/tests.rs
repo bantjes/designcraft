@@ -2307,9 +2307,21 @@ fn direct_selection_pulls_one_corner_of_an_unselected_frame() {
     // One undo step puts the corner back.
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(corners(&s), before);
-    // Away from its corners, the White Arrow still drags the whole unselected frame.
+    // Marian DesignCraft: on an edge, the White Arrow moves that edge (its two end points).
     s.execute("edit.deselectAll", &json!({})).unwrap();
     let (c, d) = (at(300.0, 219.0), at(300.0, 269.0));
+    s.pointer(&PointerEvent::new(PointerKind::Down, c.x, c.y), v).unwrap();
+    s.pointer(&PointerEvent::new(PointerKind::Drag, c.x, c.y + 20.0), v).unwrap();
+    s.pointer(&PointerEvent::new(PointerKind::Drag, d.x, d.y), v).unwrap();
+    s.pointer(&PointerEvent::new(PointerKind::Up, d.x, d.y), v).unwrap();
+    let after = corners(&s);
+    let moved: Vec<_> = before.iter().zip(&after).filter(|(p, q)| (**p - **q).hypot() > 1e-6).collect();
+    assert_eq!(moved.len(), 2, "the top edge's two corners moved: {before:?} → {after:?}");
+    assert!(moved.iter().all(|(p, q)| (q.y - p.y - 50.0).abs() < 1e-6 && (q.x - p.x).abs() < 1e-6), "{after:?}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    // Inside the frame, away from its edges, it still drags the whole unselected frame.
+    s.execute("edit.deselectAll", &json!({})).unwrap();
+    let (c, d) = (at(300.0, 400.0), at(300.0, 450.0));
     s.pointer(&PointerEvent::new(PointerKind::Down, c.x, c.y), v).unwrap();
     s.pointer(&PointerEvent::new(PointerKind::Drag, c.x, c.y + 20.0), v).unwrap();
     s.pointer(&PointerEvent::new(PointerKind::Drag, d.x, d.y), v).unwrap();

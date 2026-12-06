@@ -120,8 +120,15 @@ pub fn render_pdf_page(bytes: &[u8], page: usize, max_side: u32) -> Option<Pixma
     Some(raster_pixmap(&raster))
 }
 
+/// The page as premultiplied pixels in the RGB working space. The PDF renderer draws sRGB; Marian
+/// DesignCraft draws pages in the working space (Adobe RGB (1998) for print), so the pixels are
+/// converted here, or an Adobe RGB layout would show them over-saturated.
 fn raster_pixmap(raster: &craft_pdf::raster::Raster) -> Pixmap {
-    let data = raster.bytes().as_chunks::<4>().0.iter().map(|c| vello_cpu::color::PremulRgba8 { r: c[0], g: c[1], b: c[2], a: c[3] }).collect();
+    let mut bytes = raster.bytes().to_vec();
+    if let Some(lut) = designcraft_color::cms::active().from_srgb_lut() {
+        lut.apply_premul_rgba8(&mut bytes);
+    }
+    let data = bytes.as_chunks::<4>().0.iter().map(|c| vello_cpu::color::PremulRgba8 { r: c[0], g: c[1], b: c[2], a: c[3] }).collect();
     Pixmap::from_parts(data, raster.width as u16, raster.height as u16)
 }
 

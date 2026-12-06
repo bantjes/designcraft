@@ -342,6 +342,73 @@ impl Cms {
         })
     }
 
+    /// Marian DesignCraft: the working RGB space as an ICC profile; `None` for sRGB.
+    pub fn rgb_icc_profile(&self) -> Option<Arc<craft_cms::Profile>> {
+        match &self.rgb {
+            RgbSpace::Srgb => None,
+            RgbSpace::Icc(p) => Some(p.profile().clone()),
+        }
+    }
+
+    /// Marian DesignCraft: any colour in the working RGB space, the space pages are drawn and
+    /// exported in. RGB passes through unchanged (its values are working RGB); CMYK goes to it
+    /// through Lab, so no colour is clipped to sRGB on the way.
+    pub fn working_rgb(&self, c: &Color) -> [f32; 3] {
+        match (*c, &self.rgb) {
+            (Color::Rgb { r, g, b }, _) => [r, g, b],
+            (Color::Gray { k }, _) => [1.0 - k.clamp(0.0, 1.0); 3],
+            (_, RgbSpace::Srgb) => self.display_rgb(c),
+            (Color::Cmyk { c: cc, m, y, k }, RgbSpace::Icc(p)) => {
+                if matches!(self.cmyk, CmykSpace::Device) {
+                    return self.srgb_to_rgb(naive_cmyk_to_rgb([cc, m, y, k]));
+                }
+                let lab = self.cmyk_to_lab([cc, m, y, k]);
+                match p.from_lab(lab, Intent::RelativeColorimetric, self.settings.bpc).as_deref() {
+                    Some(&[r, g, b]) => [r, g, b].map(|v| v.clamp(0.0, 1.0)),
+                    _ => self.srgb_to_rgb(self.display_rgb(c)),
+                }
+            }
+        }
+    }
+
+    /// Marian DesignCraft: a table that takes working RGB to display sRGB, for showing pages drawn
+    /// in the working space on screen. `None` while the working space is sRGB.
+    pub fn screen_lut(&self) -> Option<Arc<ProofLut>> {
+        if self.rgb_is_srgb() {
+            return None;
+        }
+        let key = format!("screen|{}", self.settings.rgb);
+        let mut cache = PROOF_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, l)) = cache.iter().find(|(k, _)| *k == key) {
+            return Some(l.clone());
+        }
+        let lut = Arc::new(ProofLut::build(|rgb| self.rgb_to_srgb(rgb)));
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((key, lut.clone()));
+        Some(lut)
+    }
+
+    /// Marian DesignCraft: a table that takes sRGB to working RGB, for pixels that arrive as sRGB
+    /// (placed PDF and SVG pages are rasterized in sRGB). `None` while the working space is sRGB.
+    pub fn from_srgb_lut(&self) -> Option<Arc<ProofLut>> {
+        if self.rgb_is_srgb() {
+            return None;
+        }
+        let key = format!("from-srgb|{}", self.settings.rgb);
+        let mut cache = PROOF_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, l)) = cache.iter().find(|(k, _)| *k == key) {
+            return Some(l.clone());
+        }
+        let lut = Arc::new(ProofLut::build(|srgb| self.srgb_to_rgb(srgb)));
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((key, lut.clone()));
+        Some(lut)
+    }
+
     /// Working RGB → display sRGB.
     pub fn rgb_to_srgb(&self, rgb: [f32; 3]) -> [f32; 3] {
         match &self.rgb {
@@ -526,7 +593,9 @@ impl Cms {
         if let Some((_, l)) = cache.iter().find(|(k, _)| *k == key) {
             return l.clone();
         }
-        let lut = Arc::new(ProofLut::build(|rgb| self.proof_srgb(rgb, proof)));
+        // Marian DesignCraft: pages are drawn in the working RGB space; the proof takes and gives
+        // working RGB, and the screen table shows it.
+        let lut = Arc::new(ProofLut::build(|rgb| self.srgb_to_rgb(self.proof_srgb(self.rgb_to_srgb(rgb), proof))));
         if cache.len() >= 8 {
             cache.remove(0);
         }
@@ -686,6 +755,30 @@ impl ProofLut {
     }
     pub fn apply8(&self, rgb: [u8; 3]) -> [u8; 3] {
         self.apply(rgb.map(|v| v as f32 / 255.0)).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
+    /// Marian DesignCraft: converts premultiplied RGBA8 pixels in place (alpha is kept).
+    pub fn apply_premul_rgba8(&self, px: &mut [u8]) {
+        // Neighbouring pixels are often the same colour: remember the last one converted.
+        let mut last: Option<([u8; 4], [u8; 3])> = None;
+        for p in px.as_chunks_mut::<4>().0 {
+            let a = p[3];
+            if a == 0 {
+                continue;
+            }
+            let key = *p;
+            if let Some((k, v)) = last
+                && k == key
+            {
+                p[..3].copy_from_slice(&v);
+                continue;
+            }
+            let straight = |c: u8| if a == 255 { c } else { ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8 };
+            let [r, g, b] = self.apply8([straight(p[0]), straight(p[1]), straight(p[2])]);
+            let pre = |c: u8| if a == 255 { c } else { ((u32::from(c) * u32::from(a) + 127) / 255) as u8 };
+            let v = [pre(r), pre(g), pre(b)];
+            p[..3].copy_from_slice(&v);
+            last = Some((key, v));
+        }
     }
 }
 
