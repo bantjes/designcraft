@@ -210,7 +210,7 @@ mod tests;
 pub fn incoming_note(bytes: &[u8], cms: &Cms) -> Option<String> {
     let working = cms.settings().rgb.clone();
     if crate::is_pdf(bytes) {
-        return (!cms.rgb_is_srgb()).then(|| format!("PDF pages are drawn in sRGB and converted to {working}: colours outside sRGB are clipped"));
+        return (!cms.rgb_is_srgb()).then(|| "a PDF export keeps its colours exactly, but on screen and in TIFF/JPEG exports PDF pages go through sRGB, so colours outside sRGB are clipped there".to_string());
     }
     if crate::is_svg(bytes) {
         return (!cms.rgb_is_srgb()).then(|| format!("SVG colours are sRGB: converted to {working}"));

@@ -142,6 +142,85 @@ fn marked(svg: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// Marian DesignCraft: the value of attribute `name` in start tag `tag` (`<path … name="v" …>`).
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(" {name}=\"");
+    let at = tag.find(&key)? + key.len();
+    let end = tag[at..].find('"')?;
+    Some(&tag[at..at + end])
+}
+
+/// `tag` with attribute `name` set to `value` (replaced, or added before the tag's end).
+fn set_attr(tag: &str, name: &str, value: &str) -> String {
+    let key = format!(" {name}=\"");
+    if let Some(at) = tag.find(&key) {
+        let start = at + key.len();
+        if let Some(end) = tag[start..].find('"') {
+            return format!("{}{value}{}", &tag[..start], &tag[start + end..]);
+        }
+    }
+    let close = if tag.ends_with("/>") { tag.len() - 2 } else { tag.len().saturating_sub(1) };
+    format!("{} {name}=\"{value}\"{}", &tag[..close], &tag[close..])
+}
+
+/// Marian DesignCraft: VectorCraft's clipboard SVG keeps `fill`, `stroke` and `stop-color` in
+/// sRGB for other apps, names its document's RGB profile on the root (`data-vc-rgb`) and gives
+/// each colour's own numbers beside it (`data-vc-fill`, `data-vc-stroke`, `data-vc-stop-color`).
+/// When that profile is the working space, the SVG with those numbers in place of the sRGB ones
+/// and `true`: they are pasted unchanged. Otherwise the SVG as it is and `false` (its colours are
+/// sRGB, to be converted), with the profile it names, if any.
+fn own_numbers<'a>(svg: &'a str, cms: &designcraft_color::cms::Cms) -> (std::borrow::Cow<'a, str>, bool, Option<String>) {
+    let root = svg.find("<svg").and_then(|at| svg[at..].find('>').map(|end| &svg[at..=at + end]));
+    let Some(profile) = root.and_then(|r| attr(r, "data-vc-rgb")).map(str::to_string) else {
+        return (std::borrow::Cow::Borrowed(svg), false, None);
+    };
+    let working = &cms.settings().rgb;
+    let same = profile == *working || (working == designcraft_color::cms::ADOBE_RGB && profile.contains("Adobe RGB (1998)"));
+    if !same {
+        return (std::borrow::Cow::Borrowed(svg), false, Some(profile));
+    }
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let Some(end) = rest[at..].find('>') else {
+            rest = &rest[at..];
+            break;
+        };
+        let mut tag = rest[at..=at + end].to_string();
+        for (own, shown) in [("data-vc-fill", "fill"), ("data-vc-stroke", "stroke"), ("data-vc-stop-color", "stop-color")] {
+            if let Some(v) = attr(&tag, own).filter(|v| v.starts_with('#')).map(str::to_string) {
+                tag = set_attr(&tag, shown, &v);
+            }
+        }
+        out.push_str(&tag);
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    (std::borrow::Cow::Owned(out), true, Some(profile))
+}
+
+/// Marian DesignCraft: every colour of `art` from sRGB into the working space.
+fn into_working(art: &mut [Art], cms: &designcraft_color::cms::Cms) {
+    let conv = |p: &mut Paint| {
+        let [r, g, b] = cms.srgb_to_rgb(p.rgb.map(|v| f32::from(v) / 255.0));
+        p.rgb = [r, g, b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    };
+    for a in art {
+        match a {
+            Art::Path { fill, stroke, .. } => {
+                if let Some(f) = fill {
+                    conv(f);
+                }
+                if let Some((c, _)) = stroke {
+                    conv(c);
+                }
+            }
+            Art::Group(items, _) => into_working(items, cms),
+        }
+    }
+}
+
 fn convert(nodes: &[SvgNode], notes: &mut Notes, out: &mut Vec<Art>) {
     for node in nodes {
         match node {
@@ -325,12 +404,17 @@ fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
     if !is_svg_markup(svg) {
         return Err(bad(ID, "the clipboard doesn't hold SVG markup"));
     }
-    let svg = marked(svg);
+    let cms = designcraft_color::cms::active();
+    let (svg, own, profile) = own_numbers(svg, &cms);
+    let svg = marked(&svg);
     let tree = designcraft_images::svg_tree(svg.as_bytes()).ok_or_else(|| bad(ID, "the SVG on the clipboard can't be read"))?;
     let scene = SvgDocument::from_tree(&tree, MAX_DEPTH);
     let mut notes = Notes { images: scene.images, too_deep: scene.too_deep, ..Default::default() };
     let mut art = Vec::new();
     convert(&scene.nodes, &mut notes, &mut art);
+    if !own && !cms.rgb_is_srgb() {
+        into_working(&mut art, &cms);
+    }
     let b = bounds(&art).ok_or_else(|| bad(ID, "the SVG on the clipboard has no paths to paste"))?;
     let sr = spread_param(p, ID)?;
     let layer = super::edit::paste_layer(s, ID)?;
@@ -359,10 +443,12 @@ fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
     if notes.images > 0 {
         warnings.push(format!("{} embedded image(s) left out (place images with File › Place)", notes.images));
     }
-    let cms = designcraft_color::cms::active();
-    if !cms.rgb_is_srgb() {
-        // SVG colours carry no profile: they keep their values, read in the working space.
-        warnings.push(format!("the SVG's colours have no profile: their values are used as {}, unconverted", cms.settings().rgb));
+    if !own && !cms.rgb_is_srgb() {
+        let from = match &profile {
+            Some(p) => format!("the art is in {p}, not {}: its sRGB colours were", cms.settings().rgb),
+            None => "SVG colours are sRGB: they were".to_string(),
+        };
+        warnings.push(format!("{from} converted to {}, and colours outside sRGB are clipped", cms.settings().rgb));
     }
     s.edit(|d, sel| {
         let mut known = PasteSwatches::new(d);

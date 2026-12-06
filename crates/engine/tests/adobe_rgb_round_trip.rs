@@ -130,3 +130,43 @@ fn adobe_rgb_squares_keep_their_values_through_save_and_tiff_export() {
     });
     assert!(adobe, "the PDF's picture is tagged Adobe RGB (1998)");
 }
+
+/// The fills of the paths `edit.pasteSvg` made from `svg`, as 8-bit RGB, and its warnings.
+fn pasted_fills(svg: &str) -> (Vec<[u8; 3]>, Vec<String>) {
+    let mut s = Session::new();
+    s.execute("color.settings", &json!({"rgb": designcraft_color::cms::ADOBE_RGB})).unwrap();
+    s.execute("file.new", &json!({})).unwrap();
+    let r = s.execute("edit.pasteSvg", &json!({"svg": svg})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    let fills = r["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let it = d.item(designcraft_doc::ItemId(id.as_u64().unwrap())).unwrap();
+            let c = d.swatch(&it.fill.swatch).unwrap();
+            // The numbers stored, not as shown on screen.
+            let designcraft_color::swatch::SwatchValue::Color { color: designcraft_color::Color::Rgb { r, g, b }, .. } = &c.value else { panic!("an RGB colour") };
+            [*r, *g, *b].map(|v| (v * 255.0).round() as u8)
+        })
+        .collect();
+    let warnings = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect();
+    (fills, warnings)
+}
+
+/// VectorCraft's clipboard SVG: sRGB for other apps, the Adobe RGB numbers beside them.
+/// DesignCraft pastes those numbers unchanged; SVG without them is sRGB, converted and said so.
+#[test]
+fn pasted_vectorcraft_art_keeps_its_adobe_rgb_numbers() {
+    let vc = r##"<svg xmlns="http://www.w3.org/2000/svg" width="72" height="36" data-vc-rgb="Adobe RGB (1998)"><g data-vc-kind="layer">
+        <path d="M0 0 H36 V36 H0 Z" fill="#00ff00" data-vc-fill="#30ff00"/>
+        <path d="M36 0 H72 V36 H36 Z" fill="#e512ae" data-vc-fill="#c419a9"/></g></svg>"##;
+    let (fills, warnings) = pasted_fills(vc);
+    assert_eq!(fills, [[48, 255, 0], [196, 25, 169]]);
+    assert!(warnings.iter().all(|w| !w.contains("sRGB")), "{warnings:?}");
+
+    let other = r##"<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><path d="M0 0 H36 V36 H0 Z" fill="#00ff00"/></svg>"##;
+    let (fills, warnings) = pasted_fills(other);
+    assert!(fills[0][0] > 100 && fills[0][1] > 200, "sRGB green is inside Adobe RGB's: {fills:?}");
+    assert!(warnings.iter().any(|w| w.contains("sRGB")), "{warnings:?}");
+}

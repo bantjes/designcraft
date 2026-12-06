@@ -98,6 +98,12 @@ porting.
   says what happens (`designcraft_images::colour::incoming_note`, the `warnings` of `file.place`,
   `place.load`, `edit.pasteImage`, `edit.pasteSvg`): an untagged picture keeps its values as Adobe
   RGB; another profile, CMYK, PDF pages (drawn in sRGB) and SVG files are converted, and named.
+- A placed PDF keeps its colours exactly in PDF export (it goes in as it is); on screen and in
+  TIFF/JPEG exports it is drawn through sRGB (the shared PDF renderer), and the warning says so.
+- Pasted art from VectorCraft keeps its Adobe RGB numbers: VectorCraft's clipboard SVG names its
+  profile (`data-vc-rgb`) and carries each colour's own numbers (`data-vc-fill`, `data-vc-stroke`,
+  `data-vc-stop-color`) beside the sRGB ones other apps read. Other SVG is sRGB and is converted,
+  with a warning.
 - Test: `cargo test -p designcraft-engine --test adobe_rgb_round_trip` (place, save, reopen, export
   TIFF; every colour square unchanged). `MARIAN_SQUARES_TIF=<file>` runs it on a real file.
 - Exports embed the Mac's own "Adobe RGB (1998)" profile (/System/Library/ColorSync/Profiles),
