@@ -88,7 +88,7 @@ pub fn encode_page_from(rgba: &[u8], width: u32, height: u32, source: Profile, o
     }
     let icc: Vec<u8> = match opts.profile {
         Profile::Srgb => SRGB_ICC.to_vec(),
-        Profile::AdobeRgb => adobe_rgb_icc(),
+        Profile::AdobeRgb => adobe_rgb_icc_for_files(),
     };
     match opts.format {
         Format::Jpeg { quality } => jpeg(&rgb, width, height, quality.clamp(1, 100), opts.ppi, icc),
@@ -209,6 +209,34 @@ fn tiff(rgb: &[u8], width: u32, height: u32, compression: TiffCompression, ppi: 
     Ok(out.into_inner())
 }
 
+/// Marian DesignCraft: where macOS keeps Adobe's own Adobe RGB (1998) profile.
+const SYSTEM_ADOBE_RGB: &str = "/System/Library/ColorSync/Profiles/AdobeRGB1998.icc";
+
+/// Marian DesignCraft: the Adobe RGB (1998) profile written into exported files: the computer's
+/// own "Adobe RGB (1998)" when it has one (macOS does), so a print shop sees the name it expects;
+/// else [`adobe_rgb_icc`], which means the same colours. Read once.
+pub fn adobe_rgb_icc_for_files() -> Vec<u8> {
+    static ICC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    ICC.get_or_init(|| system_adobe_rgb(SYSTEM_ADOBE_RGB).unwrap_or_else(adobe_rgb_icc)).clone()
+}
+
+/// The profile at `path` when it is an RGB profile named Adobe RGB (1998) whose colorants are
+/// Adobe RGB's (so another file put there is never embedded in its place).
+fn system_adobe_rgb(path: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok().filter(|b| b.len() <= 1 << 20)?;
+    let p = craft_cms::Profile::parse(&bytes).ok()?;
+    let ours = craft_cms::Profile::parse(&adobe_rgb_icc()).ok()?;
+    let same = |a: &craft_cms::Profile| {
+        [0u8, 64, 128, 192, 255].iter().all(|&v| {
+            let px = [v, 255 - v, v / 2];
+            let x = craft_cms::cached(a, &ours, craft_cms::TransformOptions::default()).ok();
+            let mut out = [0u8; 3];
+            x.is_some_and(|x| x.convert_u8(&px, 3, &mut out, 3, false).is_ok() && px.iter().zip(&out).all(|(a, b)| a.abs_diff(*b) <= 1))
+        })
+    };
+    (p.color_space == craft_cms::ColorSpace::Rgb && p.description.trim() == "Adobe RGB (1998)" && same(&p)).then_some(bytes)
+}
+
 /// An ICC v2 display profile for Adobe RGB (1998): its D50-adapted colorants and white from
 /// the published specification, one gamma curve of 563/256 for each channel.
 pub fn adobe_rgb_icc() -> Vec<u8> {
@@ -296,7 +324,7 @@ mod tests {
             let opts = ExportOptions { format: Format::Jpeg { quality: 90 }, profile, ppi: 300 };
             let bytes = encode_page(&page(), 2, 2, &opts).unwrap();
             assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]));
-            let icc = if profile == Profile::Srgb { SRGB_ICC.to_vec() } else { adobe_rgb_icc() };
+            let icc = if profile == Profile::Srgb { SRGB_ICC.to_vec() } else { adobe_rgb_icc_for_files() };
             assert!(bytes.windows(12).any(|w| w == b"ICC_PROFILE\0"));
             assert!(bytes.windows(icc.len().min(64)).any(|w| w == &icc[..icc.len().min(64)]));
             let mut dec = image::codecs::jpeg::JpegDecoder::new(Cursor::new(&bytes)).unwrap();
@@ -333,6 +361,24 @@ mod tests {
         // (less of it), green takes some red and blue.
         assert_eq!(&px[9..12], &[219, 0, 0], "{px:?}");
         assert!(px[12] > 120 && px[12] < 160 && px[13] == 255 && px[14] > 40 && px[14] < 80, "{px:?}");
+    }
+
+    /// Marian DesignCraft: Adobe's own profile is embedded where the computer has it; any other
+    /// file in its place (here sRGB) is not.
+    #[test]
+    fn exports_embed_the_systems_adobe_rgb_profile_and_only_that() {
+        let icc = adobe_rgb_icc_for_files();
+        let p = craft_cms::Profile::parse(&icc).unwrap();
+        assert!(p.description.contains("Adobe RGB (1998)"), "{}", p.description);
+        if std::path::Path::new(SYSTEM_ADOBE_RGB).exists() {
+            assert_eq!(p.description, "Adobe RGB (1998)");
+        }
+        let dir = std::env::temp_dir().join(format!("dc-icc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("AdobeRGB1998.icc");
+        std::fs::write(&fake, SRGB_ICC).unwrap();
+        assert!(system_adobe_rgb(fake.to_str().unwrap()).is_none(), "sRGB under Adobe's name is refused");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

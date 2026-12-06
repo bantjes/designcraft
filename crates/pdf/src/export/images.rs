@@ -38,7 +38,7 @@ pub(crate) static SRGB_ICC: &[u8] = include_bytes!("../../../../assets/icc/sRGB-
 pub(crate) fn working_icc() -> &'static [u8] {
     static ADOBE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     if designcraft_color::cms::active_settings().rgb == designcraft_color::cms::ADOBE_RGB {
-        ADOBE.get_or_init(designcraft_images::export::adobe_rgb_icc)
+        ADOBE.get_or_init(designcraft_images::export::adobe_rgb_icc_for_files)
     } else {
         SRGB_ICC
     }

@@ -100,6 +100,8 @@ porting.
   RGB; another profile, CMYK, PDF pages (drawn in sRGB) and SVG files are converted, and named.
 - Test: `cargo test -p designcraft-engine --test adobe_rgb_round_trip` (place, save, reopen, export
   TIFF; every colour square unchanged). `MARIAN_SQUARES_TIF=<file>` runs it on a real file.
+- Exports embed the Mac's own "Adobe RGB (1998)" profile (/System/Library/ColorSync/Profiles),
+  so print shops see the name they expect; elsewhere the built-in compatible one.
 - PDF export: pictures carry the Adobe RGB (1998) profile (ICCBased), in every PDF, not only PDF/X.
   Not yet: vector fills and strokes are still written as untagged DeviceRGB (their values are
   unchanged, but no profile says they are Adobe RGB), and there is no RGB output intent.

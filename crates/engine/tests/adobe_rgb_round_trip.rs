@@ -110,7 +110,7 @@ fn adobe_rgb_squares_keep_their_values_through_save_and_tiff_export() {
     assert_eq!(r["warnings"].as_array().map_or(0, Vec::len), 0, "nothing converted: {r}");
     let exported = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap());
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(exported.windows(32).any(|win| win == b"Compatible with Adobe RGB (1998)"), "tagged Adobe RGB (1998)");
+    assert!(exported.windows(16).any(|win| win == b"Adobe RGB (1998)"), "tagged Adobe RGB (1998)");
     let (ew, eh, got) = flat_colours(&exported);
     assert_eq!((ew, eh), (w, h), "same pixel size at the same resolution");
     let missing: Vec<_> = want.keys().filter(|c| !got.contains_key(*c)).collect();
@@ -125,7 +125,7 @@ fn adobe_rgb_squares_keep_their_values_through_save_and_tiff_export() {
     let pdf = designcraft_engine::cmd::base64_decode(pdf["base64"].as_str().unwrap());
     let parsed = hayro_syntax::Pdf::new(pdf).expect("a valid PDF");
     let adobe = parsed.objects().into_iter().any(|o| match o {
-        hayro_syntax::object::Object::Stream(st) => st.decoded().is_ok_and(|d| d.windows(32).any(|win| win == b"Compatible with Adobe RGB (1998)")),
+        hayro_syntax::object::Object::Stream(st) => st.decoded().is_ok_and(|d| d.windows(16).any(|win| win == b"Adobe RGB (1998)")),
         _ => false,
     });
     assert!(adobe, "the PDF's picture is tagged Adobe RGB (1998)");
